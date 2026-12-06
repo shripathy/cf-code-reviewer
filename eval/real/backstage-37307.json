@@ -1,0 +1,27 @@
+{
+  "name": "backstage-37307",
+  "note": "backend-defaults: reconnect redis cache after a dropped connection",
+  "source": "https://github.com/backstage/backstage/pull/37307",
+  "commit": "29021fd1cbf10ba4b8fa9a66ba577cb4cbfe54be",
+  "license": "Apache-2.0",
+  "labels": "Clean. Gray area: line 859 of the test is an empty socket 'error' listener in a fake server, deliberately ignoring errors; not a catch, but a strict reader could flag R4. The production change logs and forwards cache errors on purpose.",
+  "files": [
+    {
+      "path": ".changeset/redis-cache-reconnect.md",
+      "status": "added",
+      "patch": "@@ -0,0 +1,5 @@\n+---\n+'@backstage/backend-defaults': patch\n+---\n+\n+Fixed the Redis cache store hanging forever after a dropped connection. Connection errors are now reported through the cache error handler, and the store reconnects instead of leaving all later cache calls waiting."
+    },
+    {
+      "path": "packages/backend-defaults/src/entrypoints/cache/CacheManager.test.ts",
+      "status": "modified",
+      "patch": "@@ -19,6 +19,7 @@ import KeyvRedis, { createCluster } from '@keyv/redis';\n import KeyvValkey from '@keyv/valkey';\n import KeyvMemcache from '@keyv/memcache';\n import { Cluster as ValkeyCluster } from 'iovalkey';\n+import { createServer, Socket } from 'node:net';\n import { CacheManager } from './CacheManager';\n \n // This test is in a separate file because the main test file uses other mocking\n@@ -847,3 +848,69 @@ describe('CacheManager store options', () => {\n     });\n   });\n });\n+\n+describe('CacheManager redis reconnection', () => {\n+  it('reconnects after the redis connection drops', async () => {\n+    // A minimal redis protocol server: GET returns nil, everything else OK\n+    const sockets = new Set<Socket>();\n+    const server = createServer(socket => {\n+      sockets.add(socket);\n+      socket.on('close', () => sockets.delete(socket));\n+      socket.on('error', () => {});\n+      socket.on('data', data => {\n+        for (const command of data.toString().split('*').filter(Boolean)) {\n+          const name = (command.split('\\r\\n')[2] ?? '').toUpperCase();\n+          socket.write(name === 'GET' ? '$-1\\r\\n' : '+OK\\r\\n');\n+        }\n+      });\n+    });\n+    await new Promise<void>(resolve => server.listen(0, resolve));\n+    const { port } = server.address() as { port: number };\n+\n+    const errors: Error[] = [];\n+    const manager = CacheManager.fromConfig(\n+      mockServices.rootConfig({\n+        data: {\n+          backend: {\n+            cache: {\n+              store: 'redis',\n+              connection: `redis://127.0.0.1:${port}`,\n+            },\n+          },\n+        },\n+      }),\n+      { onError: err => errors.push(err) },\n+    );\n+    const cache = manager.forPlugin('p1');\n+    const store = jest.mocked(KeyvRedis).mock.results.at(-1)?.value;\n+\n+    try {\n+      await expect(cache.get('key')).resolves.toBeUndefined();\n+\n+      // Without an error listener on the client, it never becomes ready again\n+      let timeout: NodeJS.Timeout | undefined;\n+      const reconnected = new Promise((resolve, reject) => {\n+        store.client.once('ready', resolve);\n+        timeout = setTimeout(\n+          () => reject(new Error('Client did not reconnect')),\n+          10_000,\n+        );\n+      }).finally(() => clearTimeout(timeout));\n+      for (const socket of sockets) {\n+        socket.destroy();\n+      }\n+      await reconnected;\n+\n+      await expect(cache.get('key')).resolves.toBeUndefined();\n+      expect(store.client.isReady).toBe(true);\n+      expect(errors.length).toBeGreaterThan(0);\n+    } finally {\n+      // Force, since a graceful quit waits forever on a client that is not ready\n+      await store.disconnect(true);\n+      for (const socket of sockets) {\n+        socket.destroy();\n+      }\n+      server.close();\n+    }\n+  });\n+});"
+    },
+    {
+      "path": "packages/backend-defaults/src/entrypoints/cache/CacheManager.ts",
+      "status": "modified",
+      "patch": "@@ -414,10 +414,15 @@ export class CacheManager {\n         }\n \n         // Always provide an error handler to avoid stopping the process\n-        stores[pluginId].on('error', (err: Error) => {\n+        const onError = (err: Error) => {\n           this.logger?.error('Failed to create redis cache client', err);\n           this.errorHandler?.(err);\n-        });\n+        };\n+        stores[pluginId].on('error', onError);\n+        // @keyv/redis 4.x does not listen for errors on the underlying client.\n+        // Without a listener, a dropped connection throws instead of\n+        // reconnecting, and every later cache call hangs.\n+        stores[pluginId].client.on('error', onError);\n       }\n       return new Keyv({\n         namespace: CacheManager.constructNamespace(pluginId, this.storeOptions),"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

@@ -95,3 +95,29 @@ What the measurements changed:
 Grounding dropped nothing in these runs (raw = filtered). An early probe did produce R6 findings on
 unchanged context lines, which it would drop; the unit tests cover each drop rule. 1.00 on 12 cases I wrote
 and then tuned against means the cases are now too easy, not that the reviewer is perfect.
+
+## 10. Step 5 + real PRs
+
+> Let's do step 5. Also fetch me some PRs from some public repos to do the evaluation.
+
+Outcome, step 5: pasting a PR link in the UI starts a `ReviewWorkflow`. It fetches the PR from GitHub, reuses an
+earlier review if the commit is the same, runs one durable step per model chunk, and saves through RPC to the
+agent, which pushes progress and the result to the browser. `runReview()` got an optional per-chunk runner so the
+workflow and the eval still share one code path. Checked live: review of honojs/hono#5676 in 1.6s, the same PR
+again reused in 0.1s, wrong-repo and non-PR links rejected, a missing PR failing in 0.4s (it first took 32s
+because the workflow retried a 404; now not retried).
+
+Outcome, real PRs: `eval/fetch-pr.ts` snapshots PRs with the Worker's own `fetchPR()`. 10 small merged PRs from
+honojs/hono (MIT), backstage/backstage and cloudflare/workers-sdk (Apache-2.0), each with source URL, commit and
+license. I labelled them from the diffs before running the model, using the rule definitions only; the
+reasoning, including gray areas, is in each file's `labels`. All 10 came out clean: well-maintained repos rarely
+merge these problems, so this set measures false positives, not recall.
+
+| Set | Prompt | Raw precision | Filtered precision | False positives kept | Notes |
+|---|---|---|---|---|---|
+| real (10 PRs, 3 runs) | v2 | 0.00 (3 FP) | 1.00 (0 FP) | 0 | All 3 raw FPs: R4 on an *unchanged* `catch {` in workers-sdk#17386, dropped by grounding every run |
+| synthetic (12) | v2 | 1.00 | 1.00 | 0 | unchanged after the workflow refactor |
+
+This is the first eval where grounding changed the score: on real code the model cited a context line, which
+the filter is built to reject. Recall on real code is still unmeasured; it needs PRs where a reviewer
+actually caught one of these problems.

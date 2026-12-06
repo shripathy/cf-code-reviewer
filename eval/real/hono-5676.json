@@ -1,0 +1,22 @@
+{
+  "name": "hono-5676",
+  "note": "fix(basic-auth): throw an error if the username or the password is not a string",
+  "source": "https://github.com/honojs/hono/pull/5676",
+  "commit": "3fb063b11681401406cb58944af32bcc17db66aa",
+  "license": "MIT",
+  "labels": "Clean. Adds a validation that throws; tests added. Throwing is not swallowing (R4 trap).",
+  "files": [
+    {
+      "path": "src/middleware/basic-auth/index.test.ts",
+      "status": "modified",
+      "patch": "@@ -445,3 +445,30 @@ describe('Basic Auth realm', () => {\n     expect(res.headers.get('WWW-Authenticate')).toBe('Basic realm=\"my \\\\\"api\\\\\"\\\\\\\\\"')\n   })\n })\n+\n+describe('Basic Auth with non-string credentials', () => {\n+  it.each([undefined, null, 123])('Should throw an error if the password is %s', (password) => {\n+    expect(() => basicAuth({ username: 'hono', password: password as unknown as string })).toThrow(\n+      'basic auth middleware requires \"username\" and \"password\" to be strings'\n+    )\n+  })\n+\n+  it('Should throw an error if the username is undefined', () => {\n+    expect(() =>\n+      basicAuth({ username: undefined as unknown as string, password: 'hono' })\n+    ).toThrow()\n+  })\n+\n+  it('Should throw an error if the password of an additional user is undefined', () => {\n+    expect(() =>\n+      basicAuth(\n+        { username: 'hono', password: 'hono' },\n+        { username: 'hono-b', password: undefined as unknown as string }\n+      )\n+    ).toThrow()\n+  })\n+\n+  it('Should accept an empty password', () => {\n+    expect(() => basicAuth({ username: 'hono', password: '' })).not.toThrow()\n+  })\n+})"
+    },
+    {
+      "path": "src/middleware/basic-auth/index.ts",
+      "status": "modified",
+      "patch": "@@ -103,6 +103,12 @@ export const basicAuth = (\n     users.unshift({ username: options.username, password: options.password })\n   }\n \n+  for (const user of users) {\n+    if (typeof user.username !== 'string' || typeof user.password !== 'string') {\n+      throw new Error('basic auth middleware requires \"username\" and \"password\" to be strings')\n+    }\n+  }\n+\n   return async function basicAuth(ctx, next) {\n     const requestUser = auth(ctx.req.raw)\n     if (requestUser) {"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

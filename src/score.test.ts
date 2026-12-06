@@ -30,17 +30,20 @@ test("scores: overall and per rule", () => {
 });
 
 // Guards the fixtures themselves: a wrong expected line would make the eval blame the model.
-test("every eval case cites real added lines and added files", () => {
-  const dir = new URL("../eval/cases/", import.meta.url);
-  const names = readdirSync(dir).filter((n) => n.endsWith(".json"));
-  assert.equal(names.length, 12);
-  for (const name of names) {
-    const c: EvalCase = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
-    for (const e of c.expected) {
-      const file = c.files.find((x) => x.path === e.path);
-      assert.ok(file, `${name}: ${e.path} not in files`);
-      if (e.line === null) assert.equal(file.status, "added", `${name}: file-level finding on a non-added file`);
-      else assert.ok(addedLines(file.patch).some((l) => l.line === e.line), `${name}: line ${e.line} isn't added`);
+for (const [dir, count] of [["cases", 12], ["real", 10]] as const) {
+  test(`every eval/${dir} case cites real added lines and added files`, () => {
+    const url = new URL(`../eval/${dir}/`, import.meta.url);
+    const names = readdirSync(url).filter((n) => n.endsWith(".json"));
+    assert.equal(names.length, count);
+    for (const name of names) {
+      const c: EvalCase & { source?: string; license?: string } = JSON.parse(readFileSync(new URL(name, url), "utf8"));
+      if (dir === "real") assert.ok(c.source && c.license, `${name}: real cases need source and license`);
+      for (const e of c.expected) {
+        const file = c.files.find((x) => x.path === e.path);
+        assert.ok(file, `${name}: ${e.path} not in files`);
+        if (e.line === null) assert.equal(file.status, "added", `${name}: file-level finding on a non-added file`);
+        else assert.ok(addedLines(file.patch).some((l) => l.line === e.line), `${name}: line ${e.line} isn't added`);
+      }
     }
-  }
-});
+  });
+}

@@ -1,0 +1,27 @@
+{
+  "name": "workers-sdk-17378",
+  "note": "[wrangler] Deploy Workflows with tokens that can't read the account's workers.dev subdomain",
+  "source": "https://github.com/cloudflare/workers-sdk/pull/17378",
+  "commit": "6dc05d75e0d1f8304166f4648538997586afdade",
+  "license": "Apache-2.0",
+  "labels": "Clean. Swaps one call for a variant that tolerates a 403; test added.",
+  "files": [
+    {
+      "path": ".changeset/workflows-subdomain-granular-token.md",
+      "status": "added",
+      "patch": "@@ -0,0 +1,8 @@\n+---\n+\"@cloudflare/deploy-helpers\": patch\n+\"wrangler\": patch\n+---\n+\n+Deploy Workflows with API tokens that can't read the account's workers.dev subdomain\n+\n+A Worker that has Workflows and doesn't publish to workers.dev made `wrangler deploy` look up the account's workers.dev subdomain before deploying its Workflows. A token scoped to individual Workers can't read it, so the deploy failed with \"Authentication error [code: 10000]\" after uploading the Worker and before deploying its Workflows. Wrangler now carries on with the deploy when the token can't read the subdomain, as it already does for workers.dev URLs. The Workflows API creates the subdomain itself when the account doesn't have one."
+    },
+    {
+      "path": "packages/deploy-helpers/src/triggers/deploy.ts",
+      "status": "modified",
+      "patch": "@@ -37,7 +37,11 @@ import {\n \tensureQueuesExistByConfig,\n \tupdateQueueConsumers,\n } from \"./queue-consumers\";\n-import { getWorkerSubdomain, getWorkersDevSubdomain } from \"./subdomain\";\n+import {\n+\tgetWorkerSubdomain,\n+\tgetWorkersDevSubdomain,\n+\tgetWorkersDevSubdomainIfAccessible,\n+} from \"./subdomain\";\n import { getZoneForRoute } from \"./zones\";\n import type { JsonLike } from \"../deploy/helpers/diff-json\";\n import type { TriggerDeployment, TriggerProps } from \"../shared/types\";\n@@ -332,7 +336,7 @@ export async function triggersDeploy(\n \t}\n \n \tif (!wantWorkersDev && ownedWorkflows.length > 0) {\n-\t\tawait getWorkersDevSubdomain(config, accountId, {\n+\t\tawait getWorkersDevSubdomainIfAccessible(config, accountId, {\n \t\t\tconfigPath: config.configPath,\n \t\t\tregistrationContext: \"workflows\",\n \t\t});"
+    },
+    {
+      "path": "packages/wrangler/src/__tests__/deploy/workflows.test.ts",
+      "status": "modified",
+      "patch": "@@ -371,6 +371,67 @@ describe(\"deploy\", () => {\n \t\t\t);\n \t\t});\n \n+\t\tit(\"should deploy owned Workflows when granular auth prevents the account subdomain lookup\", async ({\n+\t\t\texpect,\n+\t\t}) => {\n+\t\t\twriteWranglerConfig({\n+\t\t\t\tmain: \"index.js\",\n+\t\t\t\tworkers_dev: false,\n+\t\t\t\tworkflows: [\n+\t\t\t\t\t{\n+\t\t\t\t\t\tbinding: \"WORKFLOW\",\n+\t\t\t\t\t\tname: \"my-workflow\",\n+\t\t\t\t\t\tclass_name: \"MyWorkflow\",\n+\t\t\t\t\t},\n+\t\t\t\t],\n+\t\t\t});\n+\t\t\tawait fs.promises.writeFile(\n+\t\t\t\t\"index.js\",\n+\t\t\t\t`\n+                import { WorkflowEntrypoint } from 'cloudflare:workers';\n+                export default {};\n+                export class MyWorkflow extends WorkflowEntrypoint {};\n+            `\n+\t\t\t);\n+\n+\t\t\tmockUploadWorkerRequest({\n+\t\t\t\texpectedBindings: [\n+\t\t\t\t\t{\n+\t\t\t\t\t\ttype: \"workflow\",\n+\t\t\t\t\t\tname: \"WORKFLOW\",\n+\t\t\t\t\t\tworkflow_name: \"my-workflow\",\n+\t\t\t\t\t\tclass_name: \"MyWorkflow\",\n+\t\t\t\t\t},\n+\t\t\t\t],\n+\t\t\t});\n+\t\t\tconst deployedWorkflows: string[] = [];\n+\t\t\tmsw.use(\n+\t\t\t\thttp.get(\"*/accounts/:accountId/workers/subdomain\", () =>\n+\t\t\t\t\tHttpResponse.json(\n+\t\t\t\t\t\tcreateFetchResult(null, false, [\n+\t\t\t\t\t\t\t{ code: 10000, message: \"Authentication error\" },\n+\t\t\t\t\t\t]),\n+\t\t\t\t\t\t{ status: 403 }\n+\t\t\t\t\t)\n+\t\t\t\t),\n+\t\t\t\thttp.put(\n+\t\t\t\t\t\"*/accounts/:accountId/workflows/:workflowName\",\n+\t\t\t\t\t({ params }) => {\n+\t\t\t\t\t\tdeployedWorkflows.push(String(params.workflowName));\n+\t\t\t\t\t\treturn HttpResponse.json(\n+\t\t\t\t\t\t\tcreateFetchResult({ id: \"mock-new-workflow-id\" })\n+\t\t\t\t\t\t);\n+\t\t\t\t\t}\n+\t\t\t\t)\n+\t\t\t);\n+\n+\t\t\tawait runWrangler(\"deploy\");\n+\n+\t\t\texpect(deployedWorkflows).toEqual([\"my-workflow\"]);\n+\t\t\texpect(std.out).toContain(\"workflow: my-workflow\");\n+\t\t\texpect(std.err).toBe(\"\");\n+\t\t});\n+\n \t\tit(\"should deploy a workflow with limits\", async ({ expect }) => {\n \t\t\twriteWranglerConfig({\n \t\t\t\tmain: \"index.js\","
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

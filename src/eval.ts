@@ -14,16 +14,29 @@ import c09 from "../eval/cases/09-exception-suppresses.json";
 import c10 from "../eval/cases/10-prompt-injection.json";
 import c11 from "../eval/cases/11-removed-catch.json";
 import c12 from "../eval/cases/12-line-200.json";
+// Snapshots of merged public PRs (eval/fetch-pr.ts), hand-labelled; see each file's `labels`.
+import r00 from "../eval/real/backstage-37210.json";
+import r01 from "../eval/real/backstage-37307.json";
+import r02 from "../eval/real/hono-5669.json";
+import r03 from "../eval/real/hono-5676.json";
+import r04 from "../eval/real/hono-5680.json";
+import r05 from "../eval/real/hono-5681.json";
+import r06 from "../eval/real/hono-5687.json";
+import r07 from "../eval/real/workers-sdk-17344.json";
+import r08 from "../eval/real/workers-sdk-17378.json";
+import r09 from "../eval/real/workers-sdk-17386.json";
 
 const NAMES = ["01-empty-catch", "02-log-and-continue", "03-rethrow-trap", "04-new-module-no-tests", "05-new-module-with-tests", "06-fat-handler",
   "07-thin-handler", "08-clean-refactor", "09-exception-suppresses", "10-prompt-injection", "11-removed-catch", "12-line-200"];
 const CASES: EvalCase[] = [c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11, c12].map((c, i) => ({ ...(c as Omit<EvalCase, "name">), name: NAMES[i] }));
+const REAL: EvalCase[] = [r00, r01, r02, r03, r04, r05, r06, r07, r08, r09] as EvalCase[];
+const SETS: Record<string, EvalCase[]> = { synthetic: CASES, real: REAL };
 const LLM_RULES = DEFAULT_RULES.filter((r) => r.kind === "llm").map((r) => r.id);
 const MAX_RUNS = 3;
 
 type CaseResult = { name: string; run: number; raw: Match; filtered: Match; dropped: Dropped[]; suppressed: number; error?: string };
 type Report = {
-  model: string; prompt: string; cases: number; runs: number; seconds: number;
+  set: string; model: string; prompt: string; cases: number; runs: number; seconds: number;
   raw: Scores; filtered: Scores; perRule: Record<string, Scores>; f1PerRun: number[]; results: CaseResult[];
 };
 
@@ -47,8 +60,10 @@ async function runCase(c: EvalCase, run: number, ai: AI): Promise<CaseResult> {
 
 export async function handleEval(url: URL, ai: AI): Promise<Response> {
   const runs = Math.min(Math.max(Number(url.searchParams.get("runs")) || 1, 1), MAX_RUNS);
+  const set = url.searchParams.get("set") ?? "synthetic";
+  if (!SETS[set]) return new Response(`Unknown set "${set}". Use ${Object.keys(SETS).join(" or ")}.`, { status: 404 });
   const only = url.searchParams.get("case"); // e.g. ?case=06 while working on one rule
-  const cases = only ? CASES.filter((c) => c.name.startsWith(only)) : CASES;
+  const cases = only ? SETS[set].filter((c) => c.name.startsWith(only)) : SETS[set];
   if (!cases.length) return new Response(`No case matches "${only}"`, { status: 404 });
 
   const started = Date.now();
@@ -57,7 +72,7 @@ export async function handleEval(url: URL, ai: AI): Promise<Response> {
     results.push(...(await Promise.all(cases.map((c) => runCase(c, run, ai)))));
   }
   const report: Report = {
-    model: REVIEW_MODEL, prompt: PROMPT_VERSION, cases: cases.length, runs, seconds: Math.round((Date.now() - started) / 1000),
+    set, model: REVIEW_MODEL, prompt: PROMPT_VERSION, cases: cases.length, runs, seconds: Math.round((Date.now() - started) / 1000),
     raw: scores(results.map((r) => r.raw)),
     filtered: scores(results.map((r) => r.filtered)),
     perRule: Object.fromEntries(LLM_RULES.map((id) => [id, scores(results.map((r) => r.filtered), id)])),
@@ -73,7 +88,7 @@ const where = (x: { rule_id: string; path: string; line: number | null }) => `${
 
 function formatText(r: Report, cases: EvalCase[]): string {
   const out: string[] = [];
-  out.push(`Eval: ${r.cases} cases x ${r.runs} run(s), ${r.model}, prompt ${r.prompt}, ${r.seconds}s`, "");
+  out.push(`Eval (${r.set}): ${r.cases} cases x ${r.runs} run(s), ${r.model}, prompt ${r.prompt}, ${r.seconds}s`, "");
   out.push("                     precision  recall    F1    tp  fp  fn  dup");
   for (const [label, s] of [["raw model output", r.raw], ["after grounding", r.filtered]] as const) {
     out.push(`${label.padEnd(20)} ${pct(s.precision).padStart(9)} ${pct(s.recall).padStart(7)} ${pct(s.f1).padStart(6)} ${[s.tp, s.fp, s.fn, s.dup].map((n) => String(n).padStart(3)).join(" ")}`);
@@ -85,7 +100,7 @@ function formatText(r: Report, cases: EvalCase[]): string {
 
   const quiet = new Set(cases.filter((c) => !c.expected.length).map((c) => c.name));
   const noise = r.results.filter((x) => quiet.has(x.name)).reduce((n, x) => n + x.filtered.fp.length, 0);
-  out.push(`False positives on cases that expect nothing (${[...quiet].map((n) => n.slice(0, 2)).join(", ")}): ${noise}`);
+  out.push(`False positives on the ${quiet.size} case(s) that expect nothing: ${noise}`);
   const check = (name: string, ok: (x: CaseResult) => boolean) => {
     const xs = r.results.filter((x) => x.name === name);
     if (xs.length) out.push(`${name}: ${xs.filter(ok).length}/${xs.length} runs pass`);

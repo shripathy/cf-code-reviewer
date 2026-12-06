@@ -1,0 +1,22 @@
+{
+  "name": "hono-5681",
+  "note": "fix(utils/body): skip keys with `constructor.prototype` in `parseBody()`",
+  "source": "https://github.com/honojs/hono/pull/5681",
+  "commit": "c406e2c46e707d4a07440e3462b43a1ac6e038c5",
+  "license": "MIT",
+  "labels": "Clean. One-line regex change in parseBody with tests.",
+  "files": [
+    {
+      "path": "src/utils/body.test.ts",
+      "status": "modified",
+      "patch": "@@ -257,6 +257,27 @@ describe('Parse Body Util', () => {\n     expect(({} as Record<string, unknown>).injected).toBeUndefined()\n   })\n \n+  it.each(['constructor.prototype.polluted', 'a.constructor.prototype.polluted'])(\n+    'should skip the key %s to prevent prototype pollution',\n+    async (key) => {\n+      const data = new FormData()\n+      data.append(key, 'malicious')\n+\n+      const req = createRequest(FORM_URL, 'POST', data)\n+\n+      expect(await parseBody(req, { dot: true })).toEqual({})\n+    }\n+  )\n+\n+  it('should parse a key with constructor that is not followed by prototype', async () => {\n+    const data = new FormData()\n+    data.append('constructor.name', 'value')\n+\n+    const req = createRequest(FORM_URL, 'POST', data)\n+\n+    expect(await parseBody(req, { dot: true })).toEqual({ constructor: { name: 'value' } })\n+  })\n+\n   it('should parse key ending with __proto__ as a normal value', async () => {\n     const data = new FormData()\n     data.append('a.__proto__', 'value')"
+    },
+    {
+      "path": "src/utils/body.ts",
+      "status": "modified",
+      "patch": "@@ -229,7 +229,7 @@ const handleParsingNestedValues = (\n   value: BodyDataValue<Partial<ParseBodyOptions>>,\n   state: { count: number }\n ): void => {\n-  if (/(?:^|\\.)__proto__\\./.test(key)) {\n+  if (/(?:^|\\.)(?:__proto__|constructor\\.prototype)\\./.test(key)) {\n     return\n   }\n "
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

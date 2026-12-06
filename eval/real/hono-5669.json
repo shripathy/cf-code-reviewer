@@ -1,0 +1,22 @@
+{
+  "name": "hono-5669",
+  "note": "fix(client): do not change the host with a path param",
+  "source": "https://github.com/honojs/hono/pull/5669",
+  "commit": "b4507046b3d7472f7b4e99bf804bb8000025079e",
+  "license": "MIT",
+  "labels": "Clean. Client URL fix with tests; library code, not an HTTP handler.",
+  "files": [
+    {
+      "path": "src/client/utils.test.ts",
+      "status": "modified",
+      "patch": "@@ -24,6 +24,36 @@ describe('mergePath', () => {\n })\n \n describe('replaceUrlParams', () => {\n+  it.each([\n+    ['//example.com/path', '/example.com/path'],\n+    ['/example.com/path', '/example.com/path'],\n+    ['\\\\\\\\example.com/path', '/example.com/path'],\n+    ['\\\\/example.com/path', '/example.com/path'],\n+    ['\\t/example.com/path', '/example.com/path'],\n+    ['/\\n/example.com/path', '/example.com/path'],\n+  ])('Should not make a URL of another host from the param %j', (id, expected) => {\n+    expect(replaceUrlParam('/:id', { id })).toBe(expected)\n+  })\n+\n+  it('Should not make a URL of another host from two params', () => {\n+    expect(replaceUrlParam('/:a/:b', { a: '/', b: 'example.com/path' })).toBe('/example.com/path')\n+    expect(replaceUrlParam('/:a?/:b', { a: undefined, b: '/example.com/path' })).toBe(\n+      '/example.com/path'\n+    )\n+  })\n+\n+  it('Should keep slashes in a param which do not change the host', () => {\n+    expect(replaceUrlParam('/files/:path', { path: '//a//b' })).toBe('/files///a//b')\n+    expect(replaceUrlParam('http://localhost/:id', { id: '//example.com' })).toBe(\n+      'http://localhost///example.com'\n+    )\n+    expect(replaceUrlParam('/:id', { id: 'a//b' })).toBe('/a//b')\n+  })\n+\n+  it('Should keep a base URL which starts with two slashes', () => {\n+    expect(replaceUrlParam('//api.example.com/:id', { id: '123' })).toBe('//api.example.com/123')\n+  })\n+\n   it('Should replace correctly', () => {\n     const url = 'http://localhost/posts/:postId/comments/:commentId'\n     const params = {"
+    },
+    {
+      "path": "src/client/utils.ts",
+      "status": "modified",
+      "patch": "@@ -15,12 +15,17 @@ export const mergePath = (base: string, path: string) => {\n   return base + path\n }\n \n+const networkPathRegExp = /^(?:[/\\\\][\\t\\n\\r]*){2}/\n+\n export const replaceUrlParam = (urlString: string, params: Record<string, string | undefined>) => {\n+  const isNetworkPath = networkPathRegExp.test(urlString)\n   for (const [k, v] of Object.entries(params)) {\n     const reg = new RegExp('/:' + k + '(?:{[^/]+})?\\\\??(?=/|$)')\n     urlString = urlString.replace(reg, () => (v ? `/${v}` : ''))\n   }\n-  return urlString\n+  return !isNetworkPath && networkPathRegExp.test(urlString)\n+    ? urlString.replace(/^[/\\\\\\t\\n\\r]+/, '/')\n+    : urlString\n }\n \n export const buildSearchParams = (query: Record<string, string | string[]>) => {"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

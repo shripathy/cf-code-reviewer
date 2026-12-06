@@ -1,0 +1,37 @@
+{
+  "name": "hono-5680",
+  "note": "fix(streaming): accept a sync onError callback",
+  "source": "https://github.com/honojs/hono/pull/5680",
+  "commit": "518e10eceb0bfea87d657fd156f6b50280ad5a15",
+  "license": "MIT",
+  "labels": "Clean. Widens onError's type to allow sync callbacks; tests added for both stream helpers.",
+  "files": [
+    {
+      "path": "src/helper/streaming/sse.test.tsx",
+      "status": "modified",
+      "patch": "@@ -186,6 +186,25 @@ describe('SSE Streaming helper', () => {\n     expect(onError).toBeCalledWith(new Error('Test error'), expect.anything()) // 2nd argument is StreamingApi instance\n   })\n \n+  it('Check stream Response if error occurred with a sync onError', async () => {\n+    let caught: string | undefined\n+    const res = streamSSE(\n+      c,\n+      async () => {\n+        throw new Error('Test error')\n+      },\n+      (e) => {\n+        caught = e.message\n+      }\n+    )\n+    if (!res.body) {\n+      throw new Error('Body is null')\n+    }\n+    const { value } = await res.body.getReader().read()\n+    expect(new TextDecoder().decode(value)).toBe('event: error\\ndata: Test error\\n\\n')\n+    expect(caught).toBe('Test error')\n+  })\n+\n   it('Check streamSSE Response via Promise<string>', async () => {\n     const res = streamSSE(c, async (stream) => {\n       await stream.writeSSE({ data: Promise.resolve('Async Message') })"
+    },
+    {
+      "path": "src/helper/streaming/sse.ts",
+      "status": "modified",
+      "patch": "@@ -48,7 +48,7 @@ export class SSEStreamingApi extends StreamingApi {\n const run = async (\n   stream: SSEStreamingApi,\n   cb: (stream: SSEStreamingApi) => Promise<void>,\n-  onError?: (e: Error, stream: SSEStreamingApi) => Promise<void>\n+  onError?: (e: Error, stream: SSEStreamingApi) => void | Promise<void>\n ): Promise<void> => {\n   try {\n     await cb(stream)\n@@ -73,7 +73,7 @@ const contextStash: WeakMap<ReadableStream, Context> = new WeakMap<ReadableStrea\n export const streamSSE = (\n   c: Context,\n   cb: (stream: SSEStreamingApi) => Promise<void>,\n-  onError?: (e: Error, stream: SSEStreamingApi) => Promise<void>\n+  onError?: (e: Error, stream: SSEStreamingApi) => void | Promise<void>\n ): Response => {\n   const { readable, writable } = new TransformStream()\n   const stream = new SSEStreamingApi(writable, readable)"
+    },
+    {
+      "path": "src/helper/streaming/stream.test.ts",
+      "status": "modified",
+      "patch": "@@ -125,4 +125,21 @@ describe('Basic Streaming Helper', () => {\n     expect(onError).toBeCalledTimes(1)\n     expect(onError).toBeCalledWith(new Error('error'), expect.anything()) // 2nd argument is StreamingApi instance\n   })\n+\n+  it('Check stream Response if error occurred with a sync onError', async () => {\n+    const res = stream(\n+      c,\n+      async () => {\n+        throw new Error('error')\n+      },\n+      (e, stream) => {\n+        stream.write(`caught: ${e.message}`)\n+      }\n+    )\n+    if (!res.body) {\n+      throw new Error('Body is null')\n+    }\n+    const { value } = await res.body.getReader().read()\n+    expect(new TextDecoder().decode(value)).toBe('caught: error')\n+  })\n })"
+    },
+    {
+      "path": "src/helper/streaming/stream.ts",
+      "status": "modified",
+      "patch": "@@ -7,7 +7,7 @@ const contextStash: WeakMap<ReadableStream, Context> = new WeakMap<ReadableStrea\n export const stream = (\n   c: Context,\n   cb: (stream: StreamingApi) => Promise<void>,\n-  onError?: (e: Error, stream: StreamingApi) => Promise<void>\n+  onError?: (e: Error, stream: StreamingApi) => void | Promise<void>\n ): Response => {\n   const { readable, writable } = new TransformStream()\n   const stream = new StreamingApi(writable, readable)"
+    },
+    {
+      "path": "src/helper/streaming/text.ts",
+      "status": "modified",
+      "patch": "@@ -6,7 +6,7 @@ import { stream } from './'\n export const streamText = (\n   c: Context,\n   cb: (stream: StreamingApi) => Promise<void>,\n-  onError?: (e: Error, stream: StreamingApi) => Promise<void>\n+  onError?: (e: Error, stream: StreamingApi) => void | Promise<void>\n ): Response => {\n   c.header('Content-Type', TEXT_PLAIN)\n   c.header('X-Content-Type-Options', 'nosniff')"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}
