@@ -255,6 +255,26 @@ export function groundFindings(raw: Finding[], chunk: PRFile[], ruleIds: Set<str
   return { kept, dropped };
 }
 
+const MAX_REASON = 500;
+const MAX_GLOB = 200;
+
+// Validates an approval against the finding it was made from: the input comes from the browser.
+// No pattern means "this file only". The pattern must match the finding's file, or the exception
+// would be saved without covering the finding it was approved for.
+export function checkException(
+  finding: { rule_id: string; path: string },
+  reason: unknown,
+  pathGlob: unknown,
+): { rule_id: string; path_glob: string; reason: string } | { error: string } {
+  const r = String(reason ?? "").trim();
+  if (!r) return { error: "Give a reason: it's what the team reads when the finding is suppressed later." };
+  if (r.length > MAX_REASON) return { error: `Reasons are limited to ${MAX_REASON} characters.` };
+  const g = String(pathGlob ?? "").trim() || finding.path;
+  if (g.length > MAX_GLOB || /[\r\n\t]/.test(g)) return { error: "That path pattern isn't valid." };
+  if (!globMatch(g, finding.path)) return { error: `"${g}" doesn't match ${finding.path}, so it wouldn't cover this finding.` };
+  return { rule_id: finding.rule_id, path_glob: g, reason: r };
+}
+
 // Code-side half of the memory: a finding matching an approved exception is kept but marked,
 // so it's suppressed even if the model ignored the exception in its prompt, and stays auditable.
 export function applyExceptions<T extends Finding>(findings: T[], exceptions: Exception[]): (T & { suppressed_by: number | null })[] {

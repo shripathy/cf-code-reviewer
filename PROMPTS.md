@@ -144,3 +144,24 @@ GitHub. It's also `/eval?set=demo`.
 The first run scored 0.50 / 0.67. Both "false positives" were real violations my labels missed (a second inline
 query in the handler, and the new handler itself having no test), so I added them to the labels and said so in
 the fixture. That's a correction after seeing output, which is how eval bias creeps in, so it's recorded.
+
+## 12. Step 6
+
+> Okay let's do step 6!
+
+Outcome: the memory. Each active finding has an "Approve exception" button that asks for a reason (required) and a
+path pattern (defaults to the finding's file). The server checks the pattern actually matches that file, so a
+typo can't save an exception that covers nothing. Exceptions live in the agent's SQLite and are only written by
+this button, never by the model. They're used in three places:
+- the review prompt lists them;
+- the code check after the model marks matching findings `suppressed_by` (eval case 09 shows this is the one
+  that matters: the model reports approved findings anyway);
+- the chat prompt lists them, so "what exceptions do we have?" works.
+
+An approval applies to the review it came from straight away, and a reused review (same commit) re-applies
+exceptions approved since. Checked in the browser on the demo PR: a pattern that doesn't match is rejected with
+the error shown in the form; approving R4 for `src/routes/**` suppresses it at once; reviewing again keeps it
+suppressed; chat explains both.
+
+One synthetic eval run in this step missed an R4 (F1 0.91); the next 3 runs were all 1.00. Temperature 0 on
+Workers AI isn't fully deterministic, so single runs can mislead; that's what `?runs=3` is for.

@@ -37,8 +37,10 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewParams, Revie
     if (reused) return;
 
     await this.reportProgress({ reviewId, text: `Fetched ${pr.files.length} files.` });
-    const rules = await step.do("load rules", () => this.agent.reviewRules());
-    const exceptions: [] = []; // approved exceptions are stored from step 6
+    const { rules, exceptions } = await step.do("load rules and exceptions", async () => {
+      const c = await this.agent.reviewContext(); // RPC results are disposable stubs; a step must return plain data
+      return { rules: c.rules, exceptions: c.exceptions };
+    });
     const result = await runReview(pr.files, rules, exceptions, this.env.AI, async (i, n, review) => {
       await this.reportProgress({ reviewId, text: `Model reviewing part ${i + 1} of ${n}...` });
       // Few retries: at temperature 0 a reply that didn't parse often fails the same way again.

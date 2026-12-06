@@ -1,6 +1,6 @@
 import { Agent, type Connection, type WSMessage } from "agents";
 import { parsePrUrl } from "./github";
-import { DEFAULT_RULES, type Finding, type Rule } from "./review";
+import { applyExceptions, checkException, DEFAULT_RULES, globMatch, type Exception, type Finding, type Rule } from "./review";
 import { textDeltas } from "./sse";
 import type { ReviewProgress } from "./workflow";
 
@@ -40,6 +40,10 @@ export class RepoAgent extends Agent<Env> {
     this.sql`CREATE TABLE IF NOT EXISTS findings (
       id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER NOT NULL, rule_id TEXT NOT NULL, path TEXT NOT NULL,
       line INTEGER, quote TEXT NOT NULL, message TEXT NOT NULL, source TEXT NOT NULL, suppressed_by INTEGER)`;
+    // The memory: approved exceptions. Only written by the approve button, never by the model.
+    this.sql`CREATE TABLE IF NOT EXISTS exceptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, rule_id TEXT NOT NULL, path_glob TEXT NOT NULL, reason TEXT NOT NULL,
+      finding_id INTEGER, approved_at INTEGER NOT NULL)`;
 
     const [{ n }] = this.sql<{ n: number }>`SELECT COUNT(*) AS n FROM rules`;
     if (n === 0) {
@@ -58,12 +62,13 @@ export class RepoAgent extends Agent<Env> {
       (SELECT id, role, content FROM messages ORDER BY id DESC LIMIT ${HISTORY_FOR_CLIENT}) ORDER BY id`;
     const [latest] = this.sql<{ id: number }>`SELECT id FROM reviews ORDER BY id DESC LIMIT 1`;
     connection.send(JSON.stringify({
-      type: "init", repo: this.repo, rules: this.rules(), messages, busy: this.busy, review: latest ? this.reviewPayload(latest.id) : null,
+      type: "init", repo: this.repo, rules: this.rules(), exceptions: this.exceptions(), messages, busy: this.busy,
+      review: latest ? this.reviewPayload(latest.id) : null,
     }));
   }
 
   async onMessage(connection: Connection, message: WSMessage) {
-    let data: { type?: string; text?: unknown; url?: unknown };
+    let data: { type?: string; text?: unknown; url?: unknown; findingId?: unknown; reason?: unknown; pathGlob?: unknown };
     try {
       data = JSON.parse(String(message));
     } catch {
@@ -71,6 +76,7 @@ export class RepoAgent extends Agent<Env> {
     }
     if (data.type === "chat") return this.chat(connection, String(data.text ?? ""));
     if (data.type === "review") return this.startReview(connection, String(data.url ?? ""));
+    if (data.type === "approve") return this.approve(connection, data.findingId, data.reason, data.pathGlob);
     this.sendError(connection, `Unknown message type: ${data.type}`);
   }
 
@@ -130,9 +136,9 @@ export class RepoAgent extends Agent<Env> {
     this.broadcastReview(id);
   }
 
-  // Called by the workflow (RPC). Rules are read when the review starts, so an edit mid-review doesn't mix rule sets.
-  reviewRules(): Rule[] {
-    return this.rules();
+  // Called by the workflow (RPC). Read once when the review starts, so a change mid-review doesn't mix sets.
+  reviewContext(): { rules: Rule[]; exceptions: Exception[] } {
+    return { rules: this.rules(), exceptions: this.exceptions() };
   }
 
   // Called by the workflow (RPC). Same PR at the same commit → copy the earlier result instead of paying again.
@@ -141,7 +147,9 @@ export class RepoAgent extends Agent<Env> {
     const [prev] = this.sql<Review>`SELECT * FROM reviews
       WHERE pr_number = ${prNumber} AND head_sha = ${headSha} AND status = 'done' AND id != ${reviewId} ORDER BY id DESC LIMIT 1`;
     if (!prev) return false;
-    const findings = this.sql<StoredFinding>`SELECT rule_id, path, line, quote, message, source, suppressed_by FROM findings WHERE review_id = ${prev.id}`;
+    const stored = this.sql<Finding>`SELECT rule_id, path, line, quote, message, source FROM findings WHERE review_id = ${prev.id}`;
+    // Re-apply exceptions: some may have been approved since the earlier review.
+    const findings = applyExceptions(stored, this.exceptions());
     this.saveReview(reviewId, {
       findings, dropped: prev.dropped, skipped: JSON.parse(prev.skipped), truncated: !!prev.truncated, files: prev.files, rulesRun: JSON.parse(prev.rules_run),
     }, prev.id);
@@ -177,6 +185,33 @@ export class RepoAgent extends Agent<Env> {
     if (row) this.broadcastReview(row.id);
   }
 
+  // ---------- exceptions (memory) ----------
+
+  private approve(connection: Connection, findingId: unknown, reason: unknown, pathGlob: unknown) {
+    if (!Number.isInteger(findingId)) return this.sendError(connection, "Approve needs a finding id.", "approve");
+    const [f] = this.sql<{ review_id: number; rule_id: string; path: string; suppressed_by: number | null }>`
+      SELECT review_id, rule_id, path, suppressed_by FROM findings WHERE id = ${findingId as number}`;
+    if (!f) return this.sendError(connection, "That finding no longer exists.", "approve");
+    if (f.suppressed_by) return this.sendError(connection, `That finding is already covered by exception #${f.suppressed_by}.`, "approve");
+    const ex = checkException(f, reason, pathGlob);
+    if ("error" in ex) return this.sendError(connection, ex.error, "approve");
+
+    const [{ id }] = this.sql<{ id: number }>`INSERT INTO exceptions (rule_id, path_glob, reason, finding_id, approved_at)
+      VALUES (${ex.rule_id}, ${ex.path_glob}, ${ex.reason}, ${findingId as number}, ${Date.now()}) RETURNING id`;
+    // Apply it to the review it came from now, so the effect is visible without re-running the review.
+    const open = this.sql<{ id: number; path: string }>`SELECT id, path FROM findings
+      WHERE review_id = ${f.review_id} AND rule_id = ${ex.rule_id} AND suppressed_by IS NULL`;
+    for (const x of open.filter((x) => globMatch(ex.path_glob, x.path))) {
+      this.sql`UPDATE findings SET suppressed_by = ${id} WHERE id = ${x.id}`;
+    }
+    this.broadcast(JSON.stringify({ type: "exceptions", exceptions: this.exceptions() }));
+    this.broadcastReview(f.review_id);
+  }
+
+  private exceptions() {
+    return this.sql<Exception & { approved_at: number }>`SELECT id, rule_id, path_glob, reason, approved_at FROM exceptions ORDER BY id`;
+  }
+
   private reviewPayload(id: number) {
     const [review] = this.sql<Review>`SELECT * FROM reviews WHERE id = ${id}`;
     const findings = this.sql<StoredFinding & { id: number }>`SELECT id, rule_id, path, line, quote, message, source, suppressed_by
@@ -201,6 +236,9 @@ export class RepoAgent extends Agent<Env> {
 The team's rules:
 ${rules}
 
+Approved exceptions (findings that match one are suppressed, not reported):
+${this.exceptions().map((e) => `- #${e.id}: ${e.rule_id} in ${e.path_glob}: ${e.reason}`).join("\n") || "(none)"}
+
 ${this.latestReviewSummary()}
 
 You only know what is in this prompt and in the conversation. You can't open links or read the repository; if someone asks about code, ask them to paste it. If you don't know something about this repo, say so instead of guessing.
@@ -221,7 +259,8 @@ ${findings.length ? "Findings:" : "No findings."}
 ${lines.join("\n")}`;
   }
 
-  private sendError(connection: Connection, text: string) {
-    connection.send(JSON.stringify({ type: "error", text }));
+  // `about` lets the page show an error next to what caused it (e.g. the approve form) instead of in the chat.
+  private sendError(connection: Connection, text: string, about?: string) {
+    connection.send(JSON.stringify({ type: "error", about, text }));
   }
 }

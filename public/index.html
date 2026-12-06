@@ -28,6 +28,13 @@
     #findings li.suppressed { opacity: .55; }
     #findings code { display: block; background: #f6f6f6; padding: .15rem .4rem; margin-top: .2rem; white-space: pre-wrap; word-break: break-all; }
     #review-status { white-space: pre-line; }
+    [hidden] { display: none !important; } /* form { display: flex } would otherwise show hidden forms */
+    #exceptions { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+    #exceptions li { margin-bottom: .5rem; }
+    .approve-btn { padding: .1rem .5rem; font-size: 13px; margin-top: .3rem; }
+    form.approve { margin-top: .4rem; flex-wrap: wrap; }
+    form.approve input { font-size: 13px; padding: .3rem; }
+    form.approve button { font-size: 13px; padding: .3rem .6rem; }
     .where { font-family: ui-monospace, monospace; font-size: 13px; }
   </style>
 </head>
@@ -44,6 +51,8 @@
     <section aria-labelledby="rules-h">
       <h2 id="rules-h">Rules</h2>
       <ul id="rules"><li class="sys">Connect to a repo to see its rules.</li></ul>
+      <h2 id="exceptions-h" style="margin-top: 1.5rem">Approved exceptions</h2>
+      <ul id="exceptions" aria-labelledby="exceptions-h"></ul>
     </section>
 
     <div>
@@ -86,6 +95,40 @@
       return e;
     }
 
+    // Approving is a human decision, so it's a button and a reason, never something the model does.
+    function approveForm(f) {
+      const wrap = el("div");
+      const btn = el("button", "approve-btn", "Approve exception");
+      btn.type = "button";
+      const form = el("form", "approve");
+      form.hidden = true;
+      const reason = el("input");
+      Object.assign(reason, { required: true, maxLength: 500, placeholder: "Why is this OK here? (required)" });
+      reason.setAttribute("aria-label", `Reason for the ${f.rule_id} exception`);
+      const glob = el("input");
+      Object.assign(glob, { value: f.path, maxLength: 200, title: "Files it applies to: ** crosses folders, * stays within one" });
+      glob.setAttribute("aria-label", "Applies to files matching");
+      const note = el("p", "err");
+      note.setAttribute("role", "alert");
+      form.append(reason, glob, el("button", null, "Save"), note);
+      btn.onclick = () => { form.hidden = !form.hidden; btn.setAttribute("aria-expanded", String(!form.hidden)); if (!form.hidden) reason.focus(); };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        note.textContent = "";
+        ws.send(JSON.stringify({ type: "approve", findingId: f.id, reason: reason.value, pathGlob: glob.value }));
+      };
+      wrap.append(btn, form);
+      return wrap;
+    }
+
+    function renderExceptions(list) {
+      $("exceptions").replaceChildren(...(list.length ? list.map((e) => {
+        const li = el("li");
+        li.append(el("strong", null, `#${e.id} ${e.rule_id}`), " ", el("span", "where", e.path_glob), el("br"), e.reason);
+        return li;
+      }) : [el("li", "sys", "None yet. Approve one from a finding.")]));
+    }
+
     function renderReview(r) {
       reviewId = r?.id ?? null;
       $("findings").replaceChildren();
@@ -116,6 +159,7 @@
           f.suppressed_by ? ` (suppressed by exception #${f.suppressed_by})` : "",
           el("br"), f.message);
         if (f.quote) li.append(el("code", null, f.quote));
+        if (!f.suppressed_by) li.append(approveForm(f));
         return li;
       }));
     }
@@ -149,8 +193,10 @@
         for (const m of d.messages) add(m.content, m.role);
         setWaiting(d.busy);
         renderReview(d.review);
+        renderExceptions(d.exceptions);
       },
       review(d) { renderReview(d.review); },
+      exceptions(d) { renderExceptions(d.exceptions); },
       progress(d) { if (d.reviewId === reviewId) $("review-status").textContent = d.text; },
       message(d) { add(d.content, d.role); setWaiting(true); replyEl = null; },
       delta(d) {
@@ -159,7 +205,12 @@
         log.scrollTop = log.scrollHeight;
       },
       done() { replyEl = null; setWaiting(false); },
-      error(d) { add(d.text, "err"); replyEl = null; setWaiting(false); },
+      error(d) {
+        // Approval errors belong next to the open form; everything else goes in the chat.
+        const note = d.about === "approve" && document.querySelector("form.approve:not([hidden]) .err");
+        if (note) return (note.textContent = d.text);
+        add(d.text, "err"); replyEl = null; setWaiting(false);
+      },
     };
 
     $("connect").onsubmit = (e) => {

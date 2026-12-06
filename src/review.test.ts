@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addedLines, applyExceptions, chunkFiles, DEFAULT_RULES, globMatch, groundFindings, numberedDiff,
+  addedLines, applyExceptions, checkException, chunkFiles, DEFAULT_RULES, globMatch, groundFindings, numberedDiff,
   parseModelFindings, runRegexRules, runReview, type Finding, type PRFile,
 } from "./review.ts";
 
@@ -178,4 +178,14 @@ test("runReview: regex + grounded model findings, raw kept for the eval", async 
   // Only a lockfile: regex rules still ran, the model had nothing to review.
   const lockOnly = await runReview([{ path: "package-lock.json", status: "modified", patch: "@@ -1 +1 @@\n+x" }], DEFAULT_RULES, [], ai);
   assert.deepEqual([lockOnly.rulesRun, lockOnly.skipped], [["R1", "R2", "R3"], ["package-lock.json"]]);
+});
+
+test("checkException: reason required, pattern defaults to the file and must cover it", () => {
+  const f = { rule_id: "R4", path: "src/payments/refund.ts" };
+  assert.deepEqual(checkException(f, "  retried nightly ", ""), { rule_id: "R4", path_glob: "src/payments/refund.ts", reason: "retried nightly" });
+  assert.deepEqual(checkException(f, "ok", "src/payments/**"), { rule_id: "R4", path_glob: "src/payments/**", reason: "ok" });
+  assert.ok("error" in checkException(f, "   ", ""));
+  assert.ok("error" in checkException(f, "x".repeat(501), ""));
+  assert.ok("error" in checkException(f, "ok", "src/billing/**")); // wouldn't cover this finding
+  assert.ok("error" in checkException(f, "ok", "src/**\nR1"));
 });
