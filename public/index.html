@@ -5,13 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PR Review Agent</title>
   <style>
-    body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
-    form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    form { display: flex; gap: .5rem; }
     input { flex: 1; padding: .5rem; font: inherit; }
     button { padding: .5rem 1rem; font: inherit; }
-    #log { border: 1px solid #ccc; border-radius: 6px; padding: .75rem; min-height: 240px; white-space: pre-wrap; }
-    .me { color: #555; }
+    main { display: grid; grid-template-columns: 280px 1fr; gap: 1rem; margin-top: 1rem; }
+    @media (max-width: 700px) { main { grid-template-columns: 1fr; } }
+    h2 { font-size: 1rem; margin: 0 0 .5rem; }
+    #rules { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+    #rules li { margin-bottom: .5rem; }
+    .tag { font-size: 11px; padding: 0 .35rem; border-radius: 3px; background: #eee; color: #555; }
+    .tag.llm { background: #e8e0ff; color: #4b2a99; }
+    #log { border: 1px solid #ccc; border-radius: 6px; padding: .75rem; height: 420px; overflow-y: auto; margin-bottom: .5rem; }
+    .msg { margin: 0 0 .75rem; white-space: pre-wrap; }
+    .user { color: #555; }
+    .user::before { content: "> "; }
     .sys { color: #888; font-style: italic; }
+    .err { color: #b00020; }
   </style>
 </head>
 <body>
@@ -23,51 +33,91 @@
     <button>Connect</button>
   </form>
 
-  <div id="log" role="log" aria-live="polite"></div>
+  <main>
+    <section aria-labelledby="rules-h">
+      <h2 id="rules-h">Rules</h2>
+      <ul id="rules"><li class="sys">Connect to a repo to see its rules.</li></ul>
+    </section>
 
-  <form id="chat">
-    <label for="msg" hidden>Message</label>
-    <input id="msg" placeholder="Say something" autocomplete="off" disabled>
-    <button disabled>Send</button>
-  </form>
+    <section aria-labelledby="chat-h">
+      <h2 id="chat-h">Chat</h2>
+      <div id="log" role="log" aria-live="polite"></div>
+      <form id="chat">
+        <label for="msg" hidden>Message</label>
+        <input id="msg" placeholder="Ask about the rules" autocomplete="off" maxlength="2000" disabled>
+        <button disabled>Send</button>
+      </form>
+    </section>
+  </main>
 
   <script>
-    const log = document.getElementById("log");
-    const msg = document.getElementById("msg");
-    const sendBtn = document.querySelector("#chat button");
-    let ws;
+    const $ = (id) => document.getElementById(id);
+    const log = $("log"), msg = $("msg"), sendBtn = document.querySelector("#chat button");
+    let ws, replyEl = null, connected = false, waiting = false;
 
-    function line(text, cls) {
-      const div = document.createElement("div");
-      div.textContent = text;
-      if (cls) div.className = cls;
-      log.append(div);
+    function setWaiting(v) { waiting = v; msg.disabled = sendBtn.disabled = !connected || v; }
+
+    function add(text, cls) {
+      const el = document.createElement("p");
+      el.className = "msg " + (cls || "");
+      el.textContent = text;
+      log.append(el);
+      log.scrollTop = log.scrollHeight;
+      return el;
     }
 
-    document.getElementById("connect").onsubmit = (e) => {
+    function renderRules(rules) {
+      $("rules").replaceChildren(...rules.map((r) => {
+        const li = document.createElement("li");
+        const tag = document.createElement("span");
+        tag.className = "tag " + r.kind;
+        tag.textContent = r.kind;
+        li.append(r.id + " ", tag, document.createElement("br"), r.text);
+        return li;
+      }));
+    }
+
+    const handlers = {
+      init(d) {
+        log.replaceChildren();
+        add(`connected to the agent for ${d.repo}`, "sys");
+        renderRules(d.rules);
+        for (const m of d.messages) add(m.content, m.role);
+        setWaiting(d.busy);
+      },
+      message(d) { add(d.content, d.role); setWaiting(true); replyEl = null; },
+      delta(d) {
+        replyEl ??= add("", "assistant");
+        replyEl.textContent += d.text;
+        log.scrollTop = log.scrollHeight;
+      },
+      done() { replyEl = null; setWaiting(false); },
+      error(d) { add(d.text, "err"); replyEl = null; setWaiting(false); },
+    };
+
+    $("connect").onsubmit = (e) => {
       e.preventDefault();
       ws?.close();
-      // Instance name: GitHub names are case-insensitive, and "/" isn't allowed in the path segment.
-      const name = document.getElementById("repo").value.trim().toLowerCase().replace("/", "--");
+      // GitHub names are case-insensitive, and "/" can't go in the instance path segment.
+      const name = $("repo").value.trim().toLowerCase().replace("/", "--");
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/agents/repo-agent/${encodeURIComponent(name)}`);
-      ws.onopen = () => { msg.disabled = sendBtn.disabled = false; line("connected", "sys"); };
-      ws.onclose = () => { msg.disabled = sendBtn.disabled = true; line("disconnected", "sys"); };
-      ws.onmessage = (ev) => {
-        let data;
-        try { data = JSON.parse(ev.data); } catch { return; }
-        // Ignore the SDK's own frames (cf_agent_identity, cf_agent_state, ...).
-        if (data.type === "hello") line(`agent for ${data.repo}`, "sys");
-        else if (data.type === "echo") line(data.text);
+      const socket = ws = new WebSocket(`${proto}://${location.host}/agents/repo-agent/${encodeURIComponent(name)}`);
+      socket.onopen = () => { connected = true; setWaiting(false); };
+      socket.onclose = () => { if (ws !== socket) return; connected = false; setWaiting(false); add("disconnected", "sys"); };
+      socket.onmessage = (ev) => {
+        let d;
+        try { d = JSON.parse(ev.data); } catch { return; }
+        handlers[d.type]?.(d); // the SDK's own frames (cf_agent_*) have no handler and are ignored
       };
     };
 
-    document.getElementById("chat").onsubmit = (e) => {
+    $("chat").onsubmit = (e) => {
       e.preventDefault();
-      if (!msg.value.trim() || ws?.readyState !== WebSocket.OPEN) return;
-      line("> " + msg.value, "me");
-      ws.send(msg.value);
+      const text = msg.value.trim();
+      if (!text || waiting || ws?.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: "chat", text }));
       msg.value = "";
+      setWaiting(true);
     };
   </script>
 </body>

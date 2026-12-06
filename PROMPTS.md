@@ -41,3 +41,12 @@ per-IP burst limit (Rate Limiting binding), daily caps per repo in the agent's S
 > ok go with step 1. git init first and commit after each step so the history is clean. stop after step 1 and tell me how to run it
 
 Outcome: scaffold. Worker + `RepoAgent` that echoes over a WebSocket + a plain HTML page.
+
+## 6. Step 2
+
+> ok go with step 2, commit and stop after. ill run wrangler login now
+
+Outcome: chat with Llama 3.3. The agent's SQLite holds the rules (seeded R1–R6, tagged regex or llm)
+and the chat history. Replies stream over the WebSocket. A small SSE parser handles both stream formats
+the docs list for the model, with `node --test` tests. Only complete replies are stored, so a failed one
+isn't fed back to the model. The live model call needed a workers.dev subdomain on the account first.

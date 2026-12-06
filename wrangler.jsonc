@@ -5,6 +5,8 @@
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // Workers AI always runs on Cloudflare, also under `wrangler dev` (needs `wrangler login`).
+  "ai": { "binding": "AI", "remote": true },
   // Static UI. The Worker only runs first for agent routes; everything else is served from public/.
   "assets": {
     "directory": "./public",
