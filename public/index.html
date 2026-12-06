@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PR Review Agent</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    input { flex: 1; padding: .5rem; font: inherit; }
+    button { padding: .5rem 1rem; font: inherit; }
+    #log { border: 1px solid #ccc; border-radius: 6px; padding: .75rem; min-height: 240px; white-space: pre-wrap; }
+    .me { color: #555; }
+    .sys { color: #888; font-style: italic; }
+  </style>
+</head>
+<body>
+  <h1>PR Review Agent</h1>
+
+  <form id="connect">
+    <label for="repo" hidden>Repository</label>
+    <input id="repo" placeholder="owner/repo" required pattern="[\w.\-]+/[\w.\-]+">
+    <button>Connect</button>
+  </form>
+
+  <div id="log" role="log" aria-live="polite"></div>
+
+  <form id="chat">
+    <label for="msg" hidden>Message</label>
+    <input id="msg" placeholder="Say something" autocomplete="off" disabled>
+    <button disabled>Send</button>
+  </form>
+
+  <script>
+    const log = document.getElementById("log");
+    const msg = document.getElementById("msg");
+    const sendBtn = document.querySelector("#chat button");
+    let ws;
+
+    function line(text, cls) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      if (cls) div.className = cls;
+      log.append(div);
+    }
+
+    document.getElementById("connect").onsubmit = (e) => {
+      e.preventDefault();
+      ws?.close();
+      // Instance name: GitHub names are case-insensitive, and "/" isn't allowed in the path segment.
+      const name = document.getElementById("repo").value.trim().toLowerCase().replace("/", "--");
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/agents/repo-agent/${encodeURIComponent(name)}`);
+      ws.onopen = () => { msg.disabled = sendBtn.disabled = false; line("connected", "sys"); };
+      ws.onclose = () => { msg.disabled = sendBtn.disabled = true; line("disconnected", "sys"); };
+      ws.onmessage = (ev) => {
+        let data;
+        try { data = JSON.parse(ev.data); } catch { return; }
+        // Ignore the SDK's own frames (cf_agent_identity, cf_agent_state, ...).
+        if (data.type === "hello") line(`agent for ${data.repo}`, "sys");
+        else if (data.type === "echo") line(data.text);
+      };
+    };
+
+    document.getElementById("chat").onsubmit = (e) => {
+      e.preventDefault();
+      if (!msg.value.trim() || ws?.readyState !== WebSocket.OPEN) return;
+      line("> " + msg.value, "me");
+      ws.send(msg.value);
+      msg.value = "";
+    };
+  </script>
+</body>
+</html>
