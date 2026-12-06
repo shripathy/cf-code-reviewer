@@ -124,6 +124,7 @@ const FILE_LEVEL_RULES = new Set(["R5"]);
 const MIN_QUOTE = 8;
 const LINE_SLACK = 5;
 const CHUNK_CHARS = 48_000; // ~12k tokens at chars/4, half of Llama 3.3's 24k window
+const MAX_CHUNKS = 6; // size cap: at most 6 model calls per review; later files are reported as not reviewed
 const SKIP_FOR_LLM = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.min\.(js|css)$|(^|\/)dist\//;
 
 // One file as the model sees it: the new-file line number is printed, so the model never counts lines itself.
@@ -148,6 +149,10 @@ export function chunkFiles(files: PRFile[]): { chunks: PRFile[][]; skipped: stri
       continue;
     }
     if (size + n > CHUNK_CHARS) {
+      if (chunks.length === MAX_CHUNKS) {
+        skipped.push(f.path);
+        continue;
+      }
       chunks.push([]);
       size = 0;
     }

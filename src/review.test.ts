@@ -189,3 +189,10 @@ test("checkException: reason required, pattern defaults to the file and must cov
   assert.ok("error" in checkException(f, "ok", "src/billing/**")); // wouldn't cover this finding
   assert.ok("error" in checkException(f, "ok", "src/**\nR1"));
 });
+
+test("chunkFiles: at most 6 model calls, the rest reported as not reviewed", () => {
+  const big = (i: number): PRFile => ({ path: `src/f${i}.ts`, status: "modified", patch: "@@ -1 +1,1 @@\n+" + "x".repeat(30_000) });
+  const { chunks, skipped } = chunkFiles(Array.from({ length: 8 }, (_, i) => big(i)));
+  assert.equal(chunks.length, 6);
+  assert.deepEqual(skipped, ["src/f6.ts", "src/f7.ts"]);
+});

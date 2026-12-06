@@ -43,7 +43,8 @@
 
   <form id="connect">
     <label for="repo" hidden>Repository</label>
-    <input id="repo" placeholder="owner/repo" required pattern="[\w.\-]+/[\w.\-]+">
+    <input id="repo" placeholder="owner/repo" required pattern="[\w.\-]+/[\w.\-]+" list="repos">
+    <datalist id="repos"></datalist>
     <button>Connect</button>
   </form>
 
@@ -81,6 +82,12 @@
 
   <script>
     const $ = (id) => document.getElementById(id);
+    let allowed = [];
+    fetch("/api/repos").then((r) => r.json()).then((list) => {
+      allowed = list;
+      $("repos").replaceChildren(...list.map((r) => Object.assign(document.createElement("option"), { value: r })));
+      $("repo").placeholder = `owner/repo, e.g. ${list[0]}`;
+    }).catch(() => {});
     const log = $("log"), msg = $("msg"), sendBtn = document.querySelector("#chat button");
     let ws, replyEl = null, connected = false, waiting = false;
 
@@ -149,7 +156,7 @@
         r.files ? checked : "", // 0 only for reviews saved before coverage was recorded
         r.skipped.length ? `Not reviewed by the model: ${r.skipped.join(", ")}.` : "",
         r.dropped ? `${r.dropped} model finding(s) discarded: not supported by the diff.` : "",
-        r.truncated ? "Only the first 100 files were fetched." : "",
+        r.truncated ? "Only the first 50 files were reviewed (size limit)." : "",
         r.reused_from ? `Same commit as review #${r.reused_from}; result reused.` : "",
       ].filter(Boolean).join("\n");
       $("findings").replaceChildren(...r.findings.map((f) => {
@@ -209,6 +216,7 @@
         // Approval errors belong next to the open form; everything else goes in the chat.
         const note = d.about === "approve" && document.querySelector("form.approve:not([hidden]) .err");
         if (note) return (note.textContent = d.text);
+        if (d.about === "review") return ($("review-status").textContent = d.text);
         add(d.text, "err"); replyEl = null; setWaiting(false);
       },
     };
@@ -220,8 +228,14 @@
       const name = $("repo").value.trim().toLowerCase().replace("/", "--");
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const socket = ws = new WebSocket(`${proto}://${location.host}/agents/repo-agent/${encodeURIComponent(name)}`);
-      socket.onopen = () => { setConnected(true); setWaiting(false); };
-      socket.onclose = () => { if (ws !== socket) return; setConnected(false); setWaiting(false); add("disconnected", "sys"); };
+      let opened = false;
+      socket.onopen = () => { opened = true; setConnected(true); setWaiting(false); };
+      socket.onclose = () => {
+        if (ws !== socket) return;
+        setConnected(false); setWaiting(false);
+        // A refused upgrade (403/429) gives the browser no readable reason, so name the likely ones.
+        add(opened ? "disconnected" : `Couldn't connect. This deployment only serves ${allowed.join(", ") || "its allowed repos"}, and limits connections per minute.`, opened ? "sys" : "err");
+      };
       socket.onmessage = (ev) => {
         let d;
         try { d = JSON.parse(ev.data); } catch { return; }

@@ -165,3 +165,21 @@ suppressed; chat explains both.
 
 One synthetic eval run in this step missed an R4 (F1 0.91); the next 3 runs were all 1.00. Temperature 0 on
 Workers AI isn't fully deterministic, so single runs can mislead; that's what `?runs=3` is for.
+
+## 13. Step 7: limits
+
+> tested let's jump to 7 and 8 and finish it!
+
+Outcome: the limits that matter for a public URL, in the order a request meets them:
+- **Allowlist** (`ALLOWED_REPOS`): `/agents/*` for any other repo gets 403 before an agent is created, so nobody
+  can make us store or review arbitrary repos. The page offers the allowed repos as suggestions.
+- **Per-IP rate limits** (Workers Rate Limiting binding): 20 connects, 3 reviews and 10 chats per minute. The agent
+  saves the caller's IP on the connection, because messages arrive over the WebSocket, not as requests.
+- **Daily caps per repo** (`REVIEWS_PER_DAY` 20, `CHATS_PER_DAY` 200), counted in the agent's SQLite. These
+  protect the Workers AI free budget against many IPs. If the budget runs out anyway (error 4006), the user sees
+  "try again after 00:00 UTC" instead of a stack trace.
+- Existing limits kept: 50 files per PR, 6 model calls per review, one running review per repo.
+
+Checked locally with caps set to 1: the second chat and review get the cap message; a repo not on the list gets
+403; 25 quick requests get 20 through, then 429. The rate limiter counts are approximate and per location, so
+it's a brake, not an exact quota; the daily caps are the exact one.

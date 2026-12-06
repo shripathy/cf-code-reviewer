@@ -11,7 +11,8 @@ export function parsePrUrl(url: string): PRRef | null {
   return { owner: m[1], repo: m[2], number: Number(m[3]) };
 }
 
-const PER_PAGE = 100; // shortcut: one page only (first 100 files); the size cap in step 7 is lower anyway
+// Size cap for the public deploy: only the first 50 files are fetched and reviewed; the review says so.
+export const MAX_FILES = 50;
 
 async function gh(path: string, token?: string) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -29,7 +30,7 @@ async function gh(path: string, token?: string) {
 
 export async function fetchPR({ owner, repo, number }: PRRef, token?: string): Promise<PR> {
   const base = `/repos/${owner}/${repo}/pulls/${number}`;
-  const [pr, files] = await Promise.all([gh(base, token), gh(`${base}/files?per_page=${PER_PAGE}`, token)]);
+  const [pr, files] = await Promise.all([gh(base, token), gh(`${base}/files?per_page=${MAX_FILES}`, token)]);
   return {
     title: String(pr.title),
     headSha: String(pr.head.sha),

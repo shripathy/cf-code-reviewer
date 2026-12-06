@@ -1,6 +1,7 @@
-import { Agent, type Connection, type WSMessage } from "agents";
+import { Agent, type Connection, type ConnectionContext, type WSMessage } from "agents";
 import { parsePrUrl } from "./github";
 import { applyExceptions, checkException, DEFAULT_RULES, globMatch, type Exception, type Finding, type Rule } from "./review";
+import { friendlyAiError, utcDay } from "./limits";
 import { textDeltas } from "./sse";
 import type { ReviewProgress } from "./workflow";
 
@@ -44,6 +45,8 @@ export class RepoAgent extends Agent<Env> {
     this.sql`CREATE TABLE IF NOT EXISTS exceptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT, rule_id TEXT NOT NULL, path_glob TEXT NOT NULL, reason TEXT NOT NULL,
       finding_id INTEGER, approved_at INTEGER NOT NULL)`;
+    // Daily caps per repo. One agent per repo makes this an exact counter, unlike the per-location rate limiter.
+    this.sql`CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind))`;
 
     const [{ n }] = this.sql<{ n: number }>`SELECT COUNT(*) AS n FROM rules`;
     if (n === 0) {
@@ -57,7 +60,9 @@ export class RepoAgent extends Agent<Env> {
     return this.name.replace("--", "/");
   }
 
-  onConnect(connection: Connection) {
+  onConnect(connection: Connection, ctx: ConnectionContext) {
+    // Messages arrive over the socket, not through the Worker's fetch, so the IP for rate limits is kept here.
+    connection.setState({ ip: ctx.request.headers.get("cf-connecting-ip") ?? "unknown" });
     const messages = this.sql<Message>`SELECT role, content FROM
       (SELECT id, role, content FROM messages ORDER BY id DESC LIMIT ${HISTORY_FOR_CLIENT}) ORDER BY id`;
     const [latest] = this.sql<{ id: number }>`SELECT id FROM reviews ORDER BY id DESC LIMIT 1`;
@@ -88,6 +93,7 @@ export class RepoAgent extends Agent<Env> {
 
     this.busy = true;
     try {
+      if (!(await this.withinLimits(connection, "chat"))) return;
       this.sql`INSERT INTO messages (role, content, created_at) VALUES ('user', ${text}, ${Date.now()})`;
       this.broadcast(JSON.stringify({ type: "message", role: "user", content: text }));
 
@@ -109,7 +115,7 @@ export class RepoAgent extends Agent<Env> {
       this.broadcast(JSON.stringify({ type: "done" }));
     } catch (err) {
       console.error("chat failed", err);
-      this.broadcast(JSON.stringify({ type: "error", text: `The model call failed: ${String(err).slice(0, 300)}` }));
+      this.broadcast(JSON.stringify({ type: "error", text: `The model call failed: ${friendlyAiError(err)}` }));
     } finally {
       this.busy = false;
     }
@@ -119,11 +125,12 @@ export class RepoAgent extends Agent<Env> {
 
   private async startReview(connection: Connection, url: string) {
     const ref = parsePrUrl(url);
-    if (!ref) return this.sendError(connection, "Paste a pull request link like https://github.com/owner/repo/pull/123.");
+    if (!ref) return this.sendError(connection, "Paste a pull request link like https://github.com/owner/repo/pull/123.", "review");
     const prRepo = `${ref.owner}/${ref.repo}`.toLowerCase();
-    if (prRepo !== this.repo) return this.sendError(connection, `This agent reviews ${this.repo}; that PR is in ${prRepo}.`);
+    if (prRepo !== this.repo) return this.sendError(connection, `This agent reviews ${this.repo}; that PR is in ${prRepo}.`, "review");
     const [running] = this.sql<{ id: number }>`SELECT id FROM reviews WHERE status = 'running' AND created_at > ${Date.now() - STALE_REVIEW_MS}`;
-    if (running) return this.sendError(connection, `Review #${running.id} is still running.`);
+    if (running) return this.sendError(connection, `Review #${running.id} is still running.`, "review");
+    if (!(await this.withinLimits(connection, "review"))) return;
 
     const [{ id }] = this.sql<{ id: number }>`INSERT INTO reviews (pr_number, status, created_at)
       VALUES (${ref.number}, 'running', ${Date.now()}) RETURNING id`;
@@ -179,10 +186,33 @@ export class RepoAgent extends Agent<Env> {
   }
 
   async onWorkflowError(_name: string, workflowId: string, error: string) {
-    const message = String(error).replace(/^\w*Error: /, "").slice(0, 500); // users don't need the error class name
+    const message = friendlyAiError(error);
     const [row] = this.sql<{ id: number }>`UPDATE reviews SET status = 'failed', error = ${message}
       WHERE workflow_id = ${workflowId} AND status = 'running' RETURNING id`;
     if (row) this.broadcastReview(row.id);
+  }
+
+  // ---------- limits ----------
+
+  // Per-IP burst (Rate Limiting binding), then the repo's daily cap. Sends the reason and returns false if over.
+  private async withinLimits(connection: Connection, kind: "review" | "chat"): Promise<boolean> {
+    const ip = (connection.state as { ip?: string } | null)?.ip ?? "unknown";
+    const limiter = kind === "review" ? this.env.REVIEW_LIMIT : this.env.CHAT_LIMIT;
+    const noun = kind === "review" ? "reviews" : "chat messages";
+    if (!(await limiter.limit({ key: ip })).success) {
+      this.sendError(connection, `Too many ${noun} from your address. Try again in a minute.`, kind);
+      return false;
+    }
+    const cap = Number(kind === "review" ? this.env.REVIEWS_PER_DAY : this.env.CHATS_PER_DAY);
+    const day = utcDay();
+    this.sql`DELETE FROM usage WHERE day != ${day}`;
+    const [row] = this.sql<{ n: number }>`SELECT n FROM usage WHERE day = ${day} AND kind = ${kind}`;
+    if ((row?.n ?? 0) >= cap) {
+      this.sendError(connection, `This repo has used its ${cap} ${noun} for today. The count resets at 00:00 UTC.`, kind);
+      return false;
+    }
+    this.sql`INSERT INTO usage (day, kind, n) VALUES (${day}, ${kind}, 1) ON CONFLICT (day, kind) DO UPDATE SET n = n + 1`;
+    return true;
   }
 
   // ---------- exceptions (memory) ----------

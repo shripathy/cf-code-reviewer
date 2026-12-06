@@ -19,8 +19,9 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewParams, Revie
     const token = (this.env as { GITHUB_TOKEN?: string }).GITHUB_TOKEN;
 
     const pr = await step.do("fetch PR", async () => {
-      // Dev only (EVAL=1): a local PR with known violations, so findings can be tried without publishing a repo.
-      if (this.env.EVAL === "1" && `${ref.owner}/${ref.repo}#${ref.number}` === DEMO_PR) {
+      // The built-in demo: a bundled PR with known violations, so findings can be seen without publishing a repo.
+      // Makes no outside calls; costs the same model calls as any review and counts against the same caps.
+      if (`${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase() === DEMO_PR) {
         return { title: demoPR.note, headSha: "1efb7ce0demo", files: demoPR.files as PRFile[], truncated: false };
       }
       try {
