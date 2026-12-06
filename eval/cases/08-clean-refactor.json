@@ -1,0 +1,17 @@
+{
+  "note": "Rename only, no behaviour change: zero findings",
+  "files": [
+    {
+      "path": "src/cart.ts",
+      "status": "modified",
+      "patch": "@@ -8,3 +8,3 @@\n-export function calcTotal(items: Item[]) {\n-  return items.reduce((s, i) => s + i.price * i.qty, 0);\n+export function orderTotal(lineItems: Item[]) {\n+  return lineItems.reduce((sum, item) => sum + item.price * item.qty, 0);\n }"
+    },
+    {
+      "path": "src/checkout.ts",
+      "status": "modified",
+      "patch": "@@ -1,5 +1,5 @@\n-import { calcTotal } from \"./cart\";\n+import { orderTotal } from \"./cart\";\n \n export function checkoutTotal(items: Item[]) {\n-  return calcTotal(items);\n+  return orderTotal(items);\n }"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

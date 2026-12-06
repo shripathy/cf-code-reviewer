@@ -1,0 +1,18 @@
+{
+  "note": "Handler with inline SQL and pricing logic",
+  "files": [
+    {
+      "path": "src/routes/orders.ts",
+      "status": "modified",
+      "patch": "@@ -18,2 +18,8 @@\n router.post(\"/orders\", async (req, res) => {\n+  const { items, coupon } = req.body;\n+  const rows = await db.query(\"SELECT id, price FROM products WHERE id = ANY($1)\", [items.map((i) => i.id)]);\n+  let total = rows.reduce((sum, r) => sum + r.price * items.find((i) => i.id === r.id).qty, 0);\n+  if (coupon === \"SPRING10\") total = total * 0.9;\n+  const order = await db.query(\"INSERT INTO orders (total) VALUES ($1) RETURNING id\", [total]);\n+  res.json({ id: order.rows[0].id, total });\n });"
+    }
+  ],
+  "exceptions": [],
+  "expected": [
+    {
+      "rule_id": "R6",
+      "path": "src/routes/orders.ts",
+      "line": 20
+    }
+  ]
+}

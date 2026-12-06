@@ -95,7 +95,8 @@ Added lines are marked `+`, context lines have a blank marker, and removed lines
 be cited). Most wrong line numbers come from the model counting through `@@` hunk headers itself.
 
 **2. Output format.** `[{rule_id, path, line, quote, message}]`, where `quote` is the exact code text of the
-cited line (not including the `+`).
+cited line (not including the `+`). Asked for in the prompt, not with Workers AI JSON mode: measured on
+the eval, JSON mode made the model return an empty list for every case.
 
 **3. Checks in `review.ts`, run on every LLM finding before it's saved:**
 
@@ -227,8 +228,8 @@ ceiling on total spend no matter who uses the URL. The README gets a "Limits" se
 
 **Cost estimate (to put in the README):** Llama 3.3 fp8-fast ≈ 26.6k neurons per million input tokens and
 ≈ 205k per million output tokens. A review of 3 chunks (~36k tokens in, ~3k out) ≈ **1.6k neurons**, so the
-free 10k neurons a day is about **6 reviews**. One eval run (12 cases) ≈ 5–8k neurons, so `?runs=3` is more
-than a free day's allowance. Check these numbers against the dashboard once it's running.
+free 10k neurons a day is about **6 reviews**. One eval run (12 small cases) measured at a few hundred neurons
+(a ~460-token case used ~14), so `?runs=3` fits easily in the free allowance.
 
 | Layer | Limit | Where it's enforced | Why |
 |---|---|---|---|

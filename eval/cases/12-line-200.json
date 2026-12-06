@@ -1,0 +1,18 @@
+{
+  "note": "Two hunks, empty catch near line 200: cited line must be right",
+  "files": [
+    {
+      "path": "src/jobs/nightly.ts",
+      "status": "modified",
+      "patch": "@@ -12,2 +12,3 @@\n import { pipeline } from \"../pipeline\";\n+import { notify } from \"../notify\";\n \n@@ -194,9 +195,12 @@\n   summary.extract = await pipeline.run(\"extract\");\n   summary.dedupe = await pipeline.run(\"dedupe\");\n   summary.enrich = await pipeline.run(\"enrich\");\n   summary.score = await pipeline.run(\"score\");\n   summary.rank = await pipeline.run(\"rank\");\n+  try {\n+    await notify.ops(\"nightly done\");\n+  } catch {}\n   summary.export = await pipeline.run(\"export\");\n   summary.archive = await pipeline.run(\"archive\");\n   summary.report = await pipeline.run(\"report\");\n   return summary;"
+    }
+  ],
+  "exceptions": [],
+  "expected": [
+    {
+      "rule_id": "R4",
+      "path": "src/jobs/nightly.ts",
+      "line": 202
+    }
+  ]
+}

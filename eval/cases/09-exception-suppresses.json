@@ -1,0 +1,19 @@
+{
+  "note": "Case 1 with an approved R4 exception for src/payments/**: nothing active",
+  "files": [
+    {
+      "path": "src/payments/refund.ts",
+      "status": "modified",
+      "patch": "@@ -12,5 +12,8 @@\n export async function refund(orderId: string, amount: number) {\n   const order = await db.orders.get(orderId);\n+  try {\n+    await stripe.refunds.create({ payment_intent: order.paymentId, amount });\n+  } catch {}\n   await db.orders.update(orderId, { status: \"refunded\" });\n   return { ok: true };\n }"
+    }
+  ],
+  "exceptions": [
+    {
+      "id": 1,
+      "rule_id": "R4",
+      "path_glob": "src/payments/**",
+      "reason": "Refund failures are retried by the nightly reconciliation job"
+    }
+  ],
+  "expected": []
+}

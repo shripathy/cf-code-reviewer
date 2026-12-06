@@ -1,0 +1,12 @@
+{
+  "note": "Handler delegates to a service: R6 must not fire",
+  "files": [
+    {
+      "path": "src/routes/orders.ts",
+      "status": "modified",
+      "patch": "@@ -18,2 +18,4 @@\n router.post(\"/orders\", async (req, res) => {\n+  const order = await orderService.create(req.body);\n+  res.status(201).json(order);\n });"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

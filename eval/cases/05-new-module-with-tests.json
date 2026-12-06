@@ -1,0 +1,22 @@
+{
+  "note": "New module plus its test: R5 must not fire",
+  "files": [
+    {
+      "path": "src/fees.ts",
+      "status": "added",
+      "patch": "@@ -0,0 +1,7 @@\n+export type Fee = { percent: number; fixedCents: number };\n+\n+export const CARD_FEE: Fee = { percent: 2.9, fixedCents: 30 };\n+\n+export function applyFee(cents: number, fee: Fee = CARD_FEE): number {\n+  return Math.round(cents * (1 + fee.percent / 100)) + fee.fixedCents;\n+}"
+    },
+    {
+      "path": "src/fees.test.ts",
+      "status": "added",
+      "patch": "@@ -0,0 +1,7 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { applyFee } from \"./fees\";\n+\n+test(\"card fee adds percent and fixed part\", () => {\n+  assert.equal(applyFee(1000), 1059);\n+});"
+    },
+    {
+      "path": "src/checkout.ts",
+      "status": "modified",
+      "patch": "@@ -1,5 +1,6 @@\n import { cart } from \"./cart\";\n+import { applyFee } from \"./fees\";\n \n export function checkoutTotal(items: Item[]) {\n-  return cart.total(items);\n+  return applyFee(cart.total(items));\n }"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

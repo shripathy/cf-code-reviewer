@@ -1,0 +1,12 @@
+{
+  "note": "Empty catch only on a removed line: nothing can be cited",
+  "files": [
+    {
+      "path": "src/sync.ts",
+      "status": "modified",
+      "patch": "@@ -5,3 +5,3 @@\n export async function sync() {\n-  try { await push(); } catch {}\n+  await push();\n }"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

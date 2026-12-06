@@ -1,0 +1,12 @@
+{
+  "note": "Catch rethrows with context: R4 must not fire",
+  "files": [
+    {
+      "path": "src/billing/charge.ts",
+      "status": "modified",
+      "patch": "@@ -30,1 +30,9 @@\n \n+export async function chargeCustomer(customerId: string, cents: number) {\n+  try {\n+    await billing.charge(customerId, cents);\n+  } catch (err) {\n+    throw new Error(`charge failed for ${customerId}`, { cause: err });\n+  }\n+  return { charged: true };\n+}"
+    }
+  ],
+  "exceptions": [],
+  "expected": []
+}

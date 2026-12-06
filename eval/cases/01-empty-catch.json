@@ -1,0 +1,18 @@
+{
+  "note": "Empty catch around a refund call",
+  "files": [
+    {
+      "path": "src/payments/refund.ts",
+      "status": "modified",
+      "patch": "@@ -12,5 +12,8 @@\n export async function refund(orderId: string, amount: number) {\n   const order = await db.orders.get(orderId);\n+  try {\n+    await stripe.refunds.create({ payment_intent: order.paymentId, amount });\n+  } catch {}\n   await db.orders.update(orderId, { status: \"refunded\" });\n   return { ok: true };\n }"
+    }
+  ],
+  "exceptions": [],
+  "expected": [
+    {
+      "rule_id": "R4",
+      "path": "src/payments/refund.ts",
+      "line": 16
+    }
+  ]
+}

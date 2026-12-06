@@ -69,3 +69,29 @@ Tests were written first and include traps: removed or untouched `console.log`, 
 ordinary word "todo", short or env-based tokens. R2 uses an inline `(?i:...)` group so only the keyword is
 case-insensitive. I checked that inside workerd, not just Node. The rule list moved here so the agent
 and the tests share one copy.
+
+## 9. Step 4
+
+> Yes, step 4
+
+Outcome: the LLM half of a review and the eval, built together so the first prompt was scored before any tuning.
+`review.ts` sends the diff with new-file line numbers printed, asks for JSON findings that quote the line, and
+drops any finding whose quote isn't on an added line (fixing line numbers that are off by up to 5). Approved
+exceptions are applied in code. `/eval` (only with `EVAL=1`) runs 12 fixture PRs through the same `runReview()`
+and scores raw and filtered output.
+
+What the measurements changed:
+- **JSON mode was dropped.** With `response_format` set, Llama 3.3 returned `{"findings":[]}` for every case,
+  including ones it gets right without it. The prompt asks for JSON instead, parsed strictly; a reply that
+  won't parse fails the chunk rather than being guessed at.
+- **Case 09 shows why exceptions are also checked in code:** in every run the model reported the finding the
+  prompt told it was approved, and the code check suppressed it.
+
+| Prompt | Change | Precision | Recall | F1 (3 runs) |
+|---|---|---|---|---|
+| v1 | baseline | 0.83 | 0.83 | 0.83, 0.83, 0.83 |
+| v2 | R4 text says code without try/catch is fine (fixed a false R4 on a *removed* catch); whole-file rules are decided from the changed-files list (R5 went from 0/3 to 3/3) | 1.00 | 1.00 | 1.00, 1.00, 1.00 |
+
+Grounding dropped nothing in these runs (raw = filtered). An early probe did produce R6 findings on
+unchanged context lines, which it would drop; the unit tests cover each drop rule. 1.00 on 12 cases I wrote
+and then tuned against means the cases are now too easy, not that the reviewer is perfect.

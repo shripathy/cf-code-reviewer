@@ -7,11 +7,13 @@
   "observability": { "enabled": true },
   // Workers AI always runs on Cloudflare, also under `wrangler dev` (needs `wrangler login`).
   "ai": { "binding": "AI", "remote": true },
-  // Static UI. The Worker only runs first for agent routes; everything else is served from public/.
+  // Static UI. The Worker only runs first for agent routes and /eval; everything else is served from public/.
   "assets": {
     "directory": "./public",
-    "run_worker_first": ["/agents/*"]
+    "run_worker_first": ["/agents/*", "/eval"]
   },
+  // /eval spends Workers AI neurons, so it's off unless .dev.vars sets EVAL=1. Never set it in production.
+  "vars": { "EVAL": "0" },
   // One RepoAgent instance per repo, addressed as /agents/repo-agent/<owner--repo>.
   "durable_objects": {
     "bindings": [{ "name": "RepoAgent", "class_name": "RepoAgent" }]
