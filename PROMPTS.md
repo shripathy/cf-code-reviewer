@@ -1,0 +1,43 @@
+# Prompts
+
+Prompts used to build this project with Claude Code (Claude Opus 5.5), in order and word for word.
+Each one has a note on what came out of it.
+
+## 1. Plan
+
+> I'm building a take-home for cloudflare (EM role, dev productivity team). needs LLM + workflow + chat + memory. The idea is agent that reviews github PRs against team coding rules and remembers exceptions we approve. one agent per repo with durable objects, llama 3.3 on workers AI. use the latest agents sdk, check the cloudflare docs (developers.cloudflare.com/agents), your knowledge is probably outdated. no react, no extra deps. plan first, no code yet. I also need to submit the prompt history. So, explain accordingly!
+
+Outcome: PLAN.md. The docs check changed the design: the base `Agent` class instead of `AIChatAgent`
+(which needs the `ai` package and React), `AgentWorkflow` for reviews, and diff chunking because
+Llama 3.3 has a 24k-token context window. Exceptions are approved with a button rather than an LLM tool call.
+
+## 2. Expected outcome
+
+> What do you think the outcome looks like?
+
+Outcome: a description of the UI, the demo script, and where it will be weak (Llama's quality on vague
+rules, latency on large PRs).
+
+## 3. Regex rules + eval
+
+> Cool. That's pretty much what am looking for.
+>
+> Two things -
+> console.log, secrets, todos dont need an LLM, regex them. LLM only for the judgment ones and how do i know its accurate? add a small eval, like 10 PRs with known issues and a score
+
+Outcome: rules split into regex (R1–R3) and LLM (R4–R6). An eval of fixture PRs scored with
+precision, recall and F1, using the same `runReview()` code path as real reviews.
+
+## 4. Grounding + rate limits
+
+> Cool now how do we stop it inventing findings? make it cite the line and drop anything that isn't actually in the diff alsooo I am planning to deploy this in workers.dev so need to have some type of rate limit and mention that in readme
+
+Outcome: the diff is sent with line numbers, findings must quote the line, and code drops any quote
+not on an added line. The eval scores raw and filtered output. Limits in four layers: repo allowlist,
+per-IP burst limit (Rate Limiting binding), daily caps per repo in the agent's SQLite, and size caps.
+
+## 5. Step 1
+
+> ok go with step 1. git init first and commit after each step so the history is clean. stop after step 1 and tell me how to run it
+
+Outcome: scaffold. Worker + `RepoAgent` that echoes over a WebSocket + a plain HTML page.
