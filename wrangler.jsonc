@@ -18,5 +18,7 @@
   "durable_objects": {
     "bindings": [{ "name": "RepoAgent", "class_name": "RepoAgent" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoAgent"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RepoAgent"] }],
+  // A review is a Workflow so each GitHub/model call is a checkpointed, retried step. Started by the agent with runWorkflow().
+  "workflows": [{ "name": "review-workflow", "binding": "REVIEW_WORKFLOW", "class_name": "ReviewWorkflow" }]
 }

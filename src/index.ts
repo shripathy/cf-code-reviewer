@@ -2,6 +2,7 @@ import { routeAgentRequest } from "agents";
 import { handleEval } from "./eval";
 
 export { RepoAgent } from "./agent";
+export { ReviewWorkflow } from "./workflow";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {

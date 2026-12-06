@@ -22,6 +22,12 @@
     .user::before { content: "> "; }
     .sys { color: #888; font-style: italic; }
     .err { color: #b00020; }
+    #findings { list-style: none; padding: 0; margin: .5rem 0 1.5rem; font-size: 14px; }
+    #findings li { border-left: 3px solid #d0d0d0; padding: .25rem .6rem; margin-bottom: .5rem; }
+    #findings li.llm { border-color: #b8a6f0; }
+    #findings li.suppressed { opacity: .55; }
+    #findings code { display: block; background: #f6f6f6; padding: .15rem .4rem; margin-top: .2rem; white-space: pre-wrap; word-break: break-all; }
+    .where { font-family: ui-monospace, monospace; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -39,6 +45,18 @@
       <ul id="rules"><li class="sys">Connect to a repo to see its rules.</li></ul>
     </section>
 
+    <div>
+    <section aria-labelledby="review-h">
+      <h2 id="review-h">Review</h2>
+      <form id="review">
+        <label for="pr" hidden>Pull request URL</label>
+        <input id="pr" type="url" placeholder="https://github.com/owner/repo/pull/123" disabled>
+        <button disabled>Review</button>
+      </form>
+      <p id="review-status" class="sys" aria-live="polite"></p>
+      <ul id="findings"></ul>
+    </section>
+
     <section aria-labelledby="chat-h">
       <h2 id="chat-h">Chat</h2>
       <div id="log" role="log" aria-live="polite"></div>
@@ -48,6 +66,7 @@
         <button disabled>Send</button>
       </form>
     </section>
+    </div>
   </main>
 
   <script>
@@ -56,6 +75,42 @@
     let ws, replyEl = null, connected = false, waiting = false;
 
     function setWaiting(v) { waiting = v; msg.disabled = sendBtn.disabled = !connected || v; }
+    function setConnected(v) { connected = v; $("pr").disabled = document.querySelector("#review button").disabled = !v; setWaiting(waiting); }
+    let reviewId = null;
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+
+    function renderReview(r) {
+      reviewId = r?.id ?? null;
+      $("findings").replaceChildren();
+      if (!r) return ($("review-status").textContent = "No review yet. Paste a pull request link from this repo.");
+      const pr = `PR #${r.pr_number}${r.title ? ` "${r.title}"` : ""}`;
+      if (r.status === "running") return ($("review-status").textContent = `Reviewing ${pr}...`);
+      if (r.status === "failed") return ($("review-status").textContent = `Review of ${pr} failed: ${r.error}`);
+      const suppressed = r.findings.filter((f) => f.suppressed_by).length;
+      const notes = [
+        `${r.findings.length - suppressed} finding(s)` + (suppressed ? `, ${suppressed} suppressed by exceptions` : ""),
+        r.dropped ? `${r.dropped} model finding(s) discarded: not supported by the diff` : "",
+        r.skipped.length ? `not reviewed by the model: ${r.skipped.join(", ")}` : "",
+        r.truncated ? "only the first 100 files were fetched" : "",
+        r.reused_from ? `same commit as review #${r.reused_from}, result reused` : "",
+      ].filter(Boolean);
+      $("review-status").textContent = `${pr} at ${r.head_sha.slice(0, 7)}: ${notes.join("; ")}.`;
+      $("findings").replaceChildren(...r.findings.map((f) => {
+        const li = el("li", f.source + (f.suppressed_by ? " suppressed" : ""));
+        li.append(el("span", "tag " + (f.source === "llm" ? "llm" : "regex"), f.source), " ",
+          el("strong", null, f.rule_id), " ", el("span", "where", `${f.path}:${f.line ?? "file"}`),
+          f.suppressed_by ? ` (suppressed by exception #${f.suppressed_by})` : "",
+          el("br"), f.message);
+        if (f.quote) li.append(el("code", null, f.quote));
+        return li;
+      }));
+    }
 
     function add(text, cls) {
       const el = document.createElement("p");
@@ -84,7 +139,10 @@
         renderRules(d.rules);
         for (const m of d.messages) add(m.content, m.role);
         setWaiting(d.busy);
+        renderReview(d.review);
       },
+      review(d) { renderReview(d.review); },
+      progress(d) { if (d.reviewId === reviewId) $("review-status").textContent = d.text; },
       message(d) { add(d.content, d.role); setWaiting(true); replyEl = null; },
       delta(d) {
         replyEl ??= add("", "assistant");
@@ -102,13 +160,19 @@
       const name = $("repo").value.trim().toLowerCase().replace("/", "--");
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const socket = ws = new WebSocket(`${proto}://${location.host}/agents/repo-agent/${encodeURIComponent(name)}`);
-      socket.onopen = () => { connected = true; setWaiting(false); };
-      socket.onclose = () => { if (ws !== socket) return; connected = false; setWaiting(false); add("disconnected", "sys"); };
+      socket.onopen = () => { setConnected(true); setWaiting(false); };
+      socket.onclose = () => { if (ws !== socket) return; setConnected(false); setWaiting(false); add("disconnected", "sys"); };
       socket.onmessage = (ev) => {
         let d;
         try { d = JSON.parse(ev.data); } catch { return; }
         handlers[d.type]?.(d); // the SDK's own frames (cf_agent_*) have no handler and are ignored
       };
+    };
+
+    $("review").onsubmit = (e) => {
+      e.preventDefault();
+      const url = $("pr").value.trim();
+      if (url && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "review", url }));
     };
 
     $("chat").onsubmit = (e) => {

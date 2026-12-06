@@ -278,17 +278,22 @@ export async function reviewChunk(chunk: PRFile[], allFiles: PRFile[], rules: Ru
   return { raw, ...groundFindings(raw, chunk, ruleIds) };
 }
 
+type ChunkResult = Awaited<ReturnType<typeof reviewChunk>>;
+// Wraps each chunk's model call. The workflow passes one that runs it as a durable step;
+// the eval and tests use the default, which just calls it.
+export type ChunkRunner = (index: number, total: number, review: () => Promise<ChunkResult>) => Promise<ChunkResult>;
+
 // The whole review on already-fetched files. The workflow passes GitHub data, the eval passes fixtures:
 // same code path, so the eval measures what users get.
-export async function runReview(files: PRFile[], rules: Rule[], exceptions: Exception[], ai: AI) {
+export async function runReview(files: PRFile[], rules: Rule[], exceptions: Exception[], ai: AI, runChunk: ChunkRunner = (_i, _n, review) => review()) {
   const regex = runRegexRules(files, rules);
   const { chunks, skipped } = chunkFiles(files);
   const raw: Finding[] = [];
   const kept: Finding[] = [];
   const dropped: Dropped[] = [];
   if (rules.some((r) => r.kind === "llm")) {
-    for (const chunk of chunks) {
-      const r = await reviewChunk(chunk, files, rules, exceptions, ai);
+    for (const [i, chunk] of chunks.entries()) {
+      const r = await runChunk(i, chunks.length, () => reviewChunk(chunk, files, rules, exceptions, ai));
       raw.push(...r.raw);
       kept.push(...r.kept);
       dropped.push(...r.dropped);

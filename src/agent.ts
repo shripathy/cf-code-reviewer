@@ -1,14 +1,23 @@
 import { Agent, type Connection, type WSMessage } from "agents";
-import { DEFAULT_RULES, type Rule } from "./review";
+import { parsePrUrl } from "./github";
+import { DEFAULT_RULES, type Finding, type Rule } from "./review";
 import { textDeltas } from "./sse";
+import type { ReviewProgress } from "./workflow";
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const HISTORY_FOR_MODEL = 20; // ~10k tokens worst case at MAX_CHAT_CHARS, inside the 24k window
 const HISTORY_FOR_CLIENT = 50;
 const MAX_CHAT_CHARS = 2000;
 const MAX_REPLY_TOKENS = 800;
+const STALE_REVIEW_MS = 15 * 60_000; // a "running" review older than this no longer blocks a new one
+const FINDINGS_IN_CHAT = 30;
 
 type Message = { role: "user" | "assistant"; content: string };
+type StoredFinding = Finding & { suppressed_by: number | null };
+type Review = {
+  id: number; pr_number: number; title: string | null; head_sha: string | null; status: "running" | "done" | "failed";
+  error: string | null; dropped: number; skipped: string; truncated: number; reused_from: number | null; created_at: number;
+};
 
 // One instance per repo; this.name is "owner--repo" (GitHub owners can't contain "--", so the first one is the separator).
 export class RepoAgent extends Agent<Env> {
@@ -19,6 +28,13 @@ export class RepoAgent extends Agent<Env> {
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, pattern TEXT, path_glob TEXT)`;
     this.sql`CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)`;
+    this.sql`CREATE TABLE IF NOT EXISTS reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, pr_number INTEGER NOT NULL, title TEXT, head_sha TEXT,
+      status TEXT NOT NULL, error TEXT, dropped INTEGER NOT NULL DEFAULT 0, skipped TEXT NOT NULL DEFAULT '[]',
+      truncated INTEGER NOT NULL DEFAULT 0, reused_from INTEGER, workflow_id TEXT, created_at INTEGER NOT NULL)`;
+    this.sql`CREATE TABLE IF NOT EXISTS findings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER NOT NULL, rule_id TEXT NOT NULL, path TEXT NOT NULL,
+      line INTEGER, quote TEXT NOT NULL, message TEXT NOT NULL, source TEXT NOT NULL, suppressed_by INTEGER)`;
 
     const [{ n }] = this.sql<{ n: number }>`SELECT COUNT(*) AS n FROM rules`;
     if (n === 0) {
@@ -35,17 +51,21 @@ export class RepoAgent extends Agent<Env> {
   onConnect(connection: Connection) {
     const messages = this.sql<Message>`SELECT role, content FROM
       (SELECT id, role, content FROM messages ORDER BY id DESC LIMIT ${HISTORY_FOR_CLIENT}) ORDER BY id`;
-    connection.send(JSON.stringify({ type: "init", repo: this.repo, rules: this.rules(), messages, busy: this.busy }));
+    const [latest] = this.sql<{ id: number }>`SELECT id FROM reviews ORDER BY id DESC LIMIT 1`;
+    connection.send(JSON.stringify({
+      type: "init", repo: this.repo, rules: this.rules(), messages, busy: this.busy, review: latest ? this.reviewPayload(latest.id) : null,
+    }));
   }
 
   async onMessage(connection: Connection, message: WSMessage) {
-    let data: { type?: string; text?: unknown };
+    let data: { type?: string; text?: unknown; url?: unknown };
     try {
       data = JSON.parse(String(message));
     } catch {
       return this.sendError(connection, "Messages must be JSON.");
     }
     if (data.type === "chat") return this.chat(connection, String(data.text ?? ""));
+    if (data.type === "review") return this.startReview(connection, String(data.url ?? ""));
     this.sendError(connection, `Unknown message type: ${data.type}`);
   }
 
@@ -84,6 +104,78 @@ export class RepoAgent extends Agent<Env> {
     }
   }
 
+  // ---------- reviews ----------
+
+  private async startReview(connection: Connection, url: string) {
+    const ref = parsePrUrl(url);
+    if (!ref) return this.sendError(connection, "Paste a pull request link like https://github.com/owner/repo/pull/123.");
+    const prRepo = `${ref.owner}/${ref.repo}`.toLowerCase();
+    if (prRepo !== this.repo) return this.sendError(connection, `This agent reviews ${this.repo}; that PR is in ${prRepo}.`);
+    const [running] = this.sql<{ id: number }>`SELECT id FROM reviews WHERE status = 'running' AND created_at > ${Date.now() - STALE_REVIEW_MS}`;
+    if (running) return this.sendError(connection, `Review #${running.id} is still running.`);
+
+    const [{ id }] = this.sql<{ id: number }>`INSERT INTO reviews (pr_number, status, created_at)
+      VALUES (${ref.number}, 'running', ${Date.now()}) RETURNING id`;
+    try {
+      const workflowId = await this.runWorkflow("REVIEW_WORKFLOW", { reviewId: id, ...ref });
+      this.sql`UPDATE reviews SET workflow_id = ${workflowId} WHERE id = ${id}`;
+    } catch (err) {
+      this.sql`UPDATE reviews SET status = 'failed', error = ${`Couldn't start the review: ${String(err).slice(0, 300)}`} WHERE id = ${id}`;
+    }
+    this.broadcastReview(id);
+  }
+
+  // Called by the workflow (RPC). Rules are read when the review starts, so an edit mid-review doesn't mix rule sets.
+  reviewRules(): Rule[] {
+    return this.rules();
+  }
+
+  // Called by the workflow (RPC). Same PR at the same commit → copy the earlier result instead of paying again.
+  reuseEarlierReview(reviewId: number, prNumber: number, title: string, headSha: string): boolean {
+    this.sql`UPDATE reviews SET title = ${title}, head_sha = ${headSha} WHERE id = ${reviewId}`;
+    const [prev] = this.sql<Review>`SELECT * FROM reviews
+      WHERE pr_number = ${prNumber} AND head_sha = ${headSha} AND status = 'done' AND id != ${reviewId} ORDER BY id DESC LIMIT 1`;
+    if (!prev) return false;
+    const findings = this.sql<StoredFinding>`SELECT rule_id, path, line, quote, message, source, suppressed_by FROM findings WHERE review_id = ${prev.id}`;
+    this.saveReview(reviewId, { findings, dropped: prev.dropped, skipped: JSON.parse(prev.skipped), truncated: !!prev.truncated }, prev.id);
+    return true;
+  }
+
+  // Called by the workflow (RPC) as its last step. Deletes first, so a retried step doesn't duplicate findings.
+  saveReview(reviewId: number, r: { findings: StoredFinding[]; dropped: number; skipped: string[]; truncated: boolean }, reusedFrom: number | null = null) {
+    this.sql`DELETE FROM findings WHERE review_id = ${reviewId}`;
+    for (const f of r.findings) {
+      this.sql`INSERT INTO findings (review_id, rule_id, path, line, quote, message, source, suppressed_by)
+        VALUES (${reviewId}, ${f.rule_id}, ${f.path}, ${f.line}, ${f.quote}, ${f.message}, ${f.source}, ${f.suppressed_by})`;
+    }
+    this.sql`UPDATE reviews SET status = 'done', dropped = ${r.dropped}, skipped = ${JSON.stringify(r.skipped)},
+      truncated = ${r.truncated ? 1 : 0}, reused_from = ${reusedFrom} WHERE id = ${reviewId}`;
+    this.broadcastReview(reviewId);
+  }
+
+  async onWorkflowProgress(_name: string, _workflowId: string, progress: unknown) {
+    const p = progress as ReviewProgress;
+    this.broadcast(JSON.stringify({ type: "progress", reviewId: p.reviewId, text: p.text }));
+  }
+
+  async onWorkflowError(_name: string, workflowId: string, error: string) {
+    const message = String(error).replace(/^\w*Error: /, "").slice(0, 500); // users don't need the error class name
+    const [row] = this.sql<{ id: number }>`UPDATE reviews SET status = 'failed', error = ${message}
+      WHERE workflow_id = ${workflowId} AND status = 'running' RETURNING id`;
+    if (row) this.broadcastReview(row.id);
+  }
+
+  private reviewPayload(id: number) {
+    const [review] = this.sql<Review>`SELECT * FROM reviews WHERE id = ${id}`;
+    const findings = this.sql<StoredFinding & { id: number }>`SELECT id, rule_id, path, line, quote, message, source, suppressed_by
+      FROM findings WHERE review_id = ${id} ORDER BY suppressed_by IS NOT NULL, path, line`;
+    return { ...review, skipped: JSON.parse(review.skipped), findings };
+  }
+
+  private broadcastReview(id: number) {
+    this.broadcast(JSON.stringify({ type: "review", review: this.reviewPayload(id) }));
+  }
+
   private rules() {
     return this.sql<Rule>`SELECT id, kind, text, pattern, path_glob FROM rules ORDER BY id`;
   }
@@ -97,8 +189,21 @@ export class RepoAgent extends Agent<Env> {
 The team's rules:
 ${rules}
 
+${this.latestReviewSummary()}
+
 You only know what is in this prompt and in the conversation. You can't open links or read the repository; if someone asks about code, ask them to paste it. If you don't know something about this repo, say so instead of guessing.
 Keep answers short: a few sentences or a short list.`;
+  }
+
+  private latestReviewSummary() {
+    const [r] = this.sql<Review>`SELECT * FROM reviews WHERE status = 'done' ORDER BY id DESC LIMIT 1`;
+    if (!r) return "No pull request has been reviewed yet.";
+    const findings = this.sql<StoredFinding>`SELECT rule_id, path, line, message, source, suppressed_by FROM findings
+      WHERE review_id = ${r.id} ORDER BY path, line LIMIT ${FINDINGS_IN_CHAT}`;
+    const lines = findings.map((f) =>
+      `- ${f.rule_id} ${f.path}:${f.line ?? "whole file"} (${f.source === "regex" ? "regex" : "model"}): ${f.message}${f.suppressed_by ? ` [suppressed by exception #${f.suppressed_by}]` : ""}`);
+    return `Latest review: PR #${r.pr_number} "${r.title}" at commit ${r.head_sha?.slice(0, 7)}, ${findings.length ? "findings:" : "no findings."}
+${lines.join("\n")}`;
   }
 
   private sendError(connection: Connection, text: string) {
