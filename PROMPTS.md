@@ -183,3 +183,11 @@ Outcome: the limits that matter for a public URL, in the order a request meets t
 Checked locally with caps set to 1: the second chat and review get the cap message; a repo not on the list gets
 403; 25 quick requests get 20 through, then 429. The rate limiter counts are approximate and per location, so
 it's a brake, not an exact quota; the daily caps are the exact one.
+
+## 14. Step 8: README and deploy
+
+(Same prompt as 13.)
+
+Outcome: `README.md` covers how to try it (the built-in demo PR), run it, the design decisions, eval results for
+all three sets with their caveats, the limits with a cost estimate, deploying (with a read-only `GITHUB_TOKEN`
+the owner adds themselves), and what's not done.
