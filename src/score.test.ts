@@ -30,7 +30,7 @@ test("scores: overall and per rule", () => {
 });
 
 // Guards the fixtures themselves: a wrong expected line would make the eval blame the model.
-for (const [dir, count] of [["cases", 12], ["real", 10]] as const) {
+for (const [dir, count] of [["cases", 12], ["real", 10], ["demo", 1]] as const) {
   test(`every eval/${dir} case cites real added lines and added files`, () => {
     const url = new URL(`../eval/${dir}/`, import.meta.url);
     const names = readdirSync(url).filter((n) => n.endsWith(".json"));

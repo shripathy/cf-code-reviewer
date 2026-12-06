@@ -121,3 +121,26 @@ merge these problems, so this set measures false positives, not recall.
 This is the first eval where grounding changed the score: on real code the model cited a context line, which
 the filter is built to reject. Recall on real code is still unmeasured; it needs PRs where a reviewer
 actually caught one of these problems.
+
+## 11. Show what was checked + a demo PR
+
+> Cool some changes.. 0 findings should say what was checked: N files, which rules ran, what was skipped. and i've never seen a finding in the UI, make a demo PR with violations so we can test that
+
+Outcome: each review now stores how many files it checked and which rules ran (regex rules always; model rules
+only if some file was sent to the model). The UI and the chat prompt state it, so "No findings" reads as
+"No findings. Checked 2 changed file(s): R1, R2, R3 by regex; R4, R5, R6 by the model." Older local databases
+get the new columns on start instead of having to be wiped.
+
+For the demo I built a small repo whose PR adds a refunds endpoint breaking each rule once, plus a clean change
+with a test. Asked whether to publish it on GitHub; the answer was no, so it's a fixture instead
+(`eval/demo/refunds-1.json`, same patch format GitHub returns). With `EVAL=1` (dev only), reviewing
+`https://github.com/demo/refunds/pull/1` from the `demo/refunds` agent serves that fixture instead of calling
+GitHub. It's also `/eval?set=demo`.
+
+| Set | Prompt | Precision | Recall | Notes |
+|---|---|---|---|---|
+| demo (3 runs) | v2 | 1.00 | 0.80 | misses R5 on the new `loyalty.ts` every run; likely because the PR changes *a* test file |
+
+The first run scored 0.50 / 0.67. Both "false positives" were real violations my labels missed (a second inline
+query in the handler, and the new handler itself having no test), so I added them to the labels and said so in
+the fixture. That's a correction after seeing output, which is how eval bias creeps in, so it's recorded.

@@ -291,7 +291,8 @@ export async function runReview(files: PRFile[], rules: Rule[], exceptions: Exce
   const raw: Finding[] = [];
   const kept: Finding[] = [];
   const dropped: Dropped[] = [];
-  if (rules.some((r) => r.kind === "llm")) {
+  const llmRules = rules.filter((r) => r.kind === "llm");
+  if (llmRules.length) {
     for (const [i, chunk] of chunks.entries()) {
       const r = await runChunk(i, chunks.length, () => reviewChunk(chunk, files, rules, exceptions, ai));
       raw.push(...r.raw);
@@ -304,5 +305,7 @@ export async function runReview(files: PRFile[], rules: Rule[], exceptions: Exce
     raw: applyExceptions(raw, exceptions), // unfiltered model output, kept for the eval's raw-vs-filtered score
     dropped,
     skipped,
+    // What was actually checked, so "no findings" can be told apart from "nothing ran".
+    rulesRun: [...rules.filter((r) => r.kind === "regex").map((r) => r.id), ...(chunks.length ? llmRules.map((r) => r.id) : [])],
   };
 }

@@ -3,7 +3,10 @@ import { AgentWorkflow } from "agents/workflows";
 import type { AgentWorkflowEvent, AgentWorkflowStep } from "agents/workflows";
 import type { RepoAgent } from "./agent";
 import { fetchPR, type PRRef } from "./github";
-import { runReview } from "./review";
+import { runReview, type PRFile } from "./review";
+import demoPR from "../eval/demo/refunds-1.json";
+
+const DEMO_PR = "demo/refunds#1";
 
 export type ReviewParams = PRRef & { reviewId: number };
 export type ReviewProgress = { reviewId: number; text: string };
@@ -16,6 +19,10 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewParams, Revie
     const token = (this.env as { GITHUB_TOKEN?: string }).GITHUB_TOKEN;
 
     const pr = await step.do("fetch PR", async () => {
+      // Dev only (EVAL=1): a local PR with known violations, so findings can be tried without publishing a repo.
+      if (this.env.EVAL === "1" && `${ref.owner}/${ref.repo}#${ref.number}` === DEMO_PR) {
+        return { title: demoPR.note, headSha: "1efb7ce0demo", files: demoPR.files as PRFile[], truncated: false };
+      }
       try {
         return await fetchPR(ref, token);
       } catch (err) {
@@ -39,7 +46,10 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewParams, Revie
     });
 
     await step.do("save", () =>
-      this.agent.saveReview(reviewId, { findings: result.findings, dropped: result.dropped.length, skipped: result.skipped, truncated: pr.truncated }),
+      this.agent.saveReview(reviewId, {
+        findings: result.findings, dropped: result.dropped.length, skipped: result.skipped, truncated: pr.truncated,
+        files: pr.files.length, rulesRun: result.rulesRun,
+      }),
     );
   }
 }

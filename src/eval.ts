@@ -14,6 +14,7 @@ import c09 from "../eval/cases/09-exception-suppresses.json";
 import c10 from "../eval/cases/10-prompt-injection.json";
 import c11 from "../eval/cases/11-removed-catch.json";
 import c12 from "../eval/cases/12-line-200.json";
+import demo from "../eval/demo/refunds-1.json";
 // Snapshots of merged public PRs (eval/fetch-pr.ts), hand-labelled; see each file's `labels`.
 import r00 from "../eval/real/backstage-37210.json";
 import r01 from "../eval/real/backstage-37307.json";
@@ -30,7 +31,7 @@ const NAMES = ["01-empty-catch", "02-log-and-continue", "03-rethrow-trap", "04-n
   "07-thin-handler", "08-clean-refactor", "09-exception-suppresses", "10-prompt-injection", "11-removed-catch", "12-line-200"];
 const CASES: EvalCase[] = [c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11, c12].map((c, i) => ({ ...(c as Omit<EvalCase, "name">), name: NAMES[i] }));
 const REAL: EvalCase[] = [r00, r01, r02, r03, r04, r05, r06, r07, r08, r09] as EvalCase[];
-const SETS: Record<string, EvalCase[]> = { synthetic: CASES, real: REAL };
+const SETS: Record<string, EvalCase[]> = { synthetic: CASES, real: REAL, demo: [demo as EvalCase] };
 const LLM_RULES = DEFAULT_RULES.filter((r) => r.kind === "llm").map((r) => r.id);
 const MAX_RUNS = 3;
 

@@ -174,4 +174,8 @@ test("runReview: regex + grounded model findings, raw kept for the eval", async 
   assert.deepEqual(r.findings.map((f) => `${f.rule_id}:${f.line}:${f.source}`), ["R1:4:regex", "R4:2:llm"]);
   assert.equal(r.raw.length, 2);
   assert.deepEqual(r.dropped.map((d) => d.reason), ["quote not in an added line"]);
+  assert.deepEqual(r.rulesRun, ["R1", "R2", "R3", "R4", "R5", "R6"]);
+  // Only a lockfile: regex rules still ran, the model had nothing to review.
+  const lockOnly = await runReview([{ path: "package-lock.json", status: "modified", patch: "@@ -1 +1 @@\n+x" }], DEFAULT_RULES, [], ai);
+  assert.deepEqual([lockOnly.rulesRun, lockOnly.skipped], [["R1", "R2", "R3"], ["package-lock.json"]]);
 });

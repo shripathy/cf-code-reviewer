@@ -27,6 +27,7 @@
     #findings li.llm { border-color: #b8a6f0; }
     #findings li.suppressed { opacity: .55; }
     #findings code { display: block; background: #f6f6f6; padding: .15rem .4rem; margin-top: .2rem; white-space: pre-wrap; word-break: break-all; }
+    #review-status { white-space: pre-line; }
     .where { font-family: ui-monospace, monospace; font-size: 13px; }
   </style>
 </head>
@@ -76,7 +77,7 @@
 
     function setWaiting(v) { waiting = v; msg.disabled = sendBtn.disabled = !connected || v; }
     function setConnected(v) { connected = v; $("pr").disabled = document.querySelector("#review button").disabled = !v; setWaiting(waiting); }
-    let reviewId = null;
+    let reviewId = null, ruleKinds = {};
 
     function el(tag, cls, text) {
       const e = document.createElement(tag);
@@ -93,14 +94,21 @@
       if (r.status === "running") return ($("review-status").textContent = `Reviewing ${pr}...`);
       if (r.status === "failed") return ($("review-status").textContent = `Review of ${pr} failed: ${r.error}`);
       const suppressed = r.findings.filter((f) => f.suppressed_by).length;
-      const notes = [
-        `${r.findings.length - suppressed} finding(s)` + (suppressed ? `, ${suppressed} suppressed by exceptions` : ""),
-        r.dropped ? `${r.dropped} model finding(s) discarded: not supported by the diff` : "",
-        r.skipped.length ? `not reviewed by the model: ${r.skipped.join(", ")}` : "",
-        r.truncated ? "only the first 100 files were fetched" : "",
-        r.reused_from ? `same commit as review #${r.reused_from}, result reused` : "",
-      ].filter(Boolean);
-      $("review-status").textContent = `${pr} at ${r.head_sha.slice(0, 7)}: ${notes.join("; ")}.`;
+      const active = r.findings.length - suppressed;
+      const byRegex = r.rules_run.filter((id) => ruleKinds[id] === "regex");
+      const byModel = r.rules_run.filter((id) => ruleKinds[id] === "llm");
+      // Say what ran, so "no findings" can't be mistaken for "nothing was checked".
+      const checked = `Checked ${r.files} changed file(s): ${byRegex.length ? byRegex.join(", ") + " by regex" : "no regex rules"}; ` +
+        (byModel.length ? byModel.join(", ") + " by the model." : "model rules didn't run (no reviewable code).");
+      $("review-status").textContent = [
+        `${pr} at ${r.head_sha.slice(0, 7)}`,
+        (active ? `${active} finding(s)` : "No findings") + (suppressed ? `, ${suppressed} suppressed by exceptions.` : "."),
+        r.files ? checked : "", // 0 only for reviews saved before coverage was recorded
+        r.skipped.length ? `Not reviewed by the model: ${r.skipped.join(", ")}.` : "",
+        r.dropped ? `${r.dropped} model finding(s) discarded: not supported by the diff.` : "",
+        r.truncated ? "Only the first 100 files were fetched." : "",
+        r.reused_from ? `Same commit as review #${r.reused_from}; result reused.` : "",
+      ].filter(Boolean).join("\n");
       $("findings").replaceChildren(...r.findings.map((f) => {
         const li = el("li", f.source + (f.suppressed_by ? " suppressed" : ""));
         li.append(el("span", "tag " + (f.source === "llm" ? "llm" : "regex"), f.source), " ",
@@ -137,6 +145,7 @@
         log.replaceChildren();
         add(`connected to the agent for ${d.repo}`, "sys");
         renderRules(d.rules);
+        ruleKinds = Object.fromEntries(d.rules.map((r) => [r.id, r.kind]));
         for (const m of d.messages) add(m.content, m.role);
         setWaiting(d.busy);
         renderReview(d.review);

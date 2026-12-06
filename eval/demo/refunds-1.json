@@ -1,0 +1,65 @@
+{
+  "name": "demo-refunds-1",
+  "note": "Add refunds endpoint and loyalty points",
+  "labels": "Synthetic demo PR, served at https://github.com/demo/refunds/pull/1 when EVAL=1. Breaks every rule once: R1 console.log (refunds.ts:10), R2 key in config.ts:4, R3 TODO without ticket (refunds.ts:12); the model rules are in `expected`. The listRecentOrders change comes with a test and must not be flagged. Corrected after the first run (prompt v2): added R6 at line 24 (a second inline query, too far from line 8 to be the same finding) and R5 on refunds.ts (new handler, and the changed service.test.ts doesn't cover it). Both follow from the rule text; they were missed when labelling, not added to fit the model.",
+  "files": [
+    {
+      "path": "src/config.ts",
+      "status": "modified",
+      "patch": "@@ -1,4 +1,5 @@\n export const config = {\n   currency: \"USD\",\n   paymentsBaseUrl: \"https://payments.example.com\",\n+  paymentsApiKey: \"demo_fake_key_not_a_real_secret_0000\",\n };"
+    },
+    {
+      "path": "src/loyalty.ts",
+      "status": "added",
+      "patch": "@@ -0,0 +1,6 @@\n+// Loyalty points: 1 point per dollar, double on orders over $200, none on refunded orders.\n+export function loyaltyPoints(totalCents: number, refunded: boolean): number {\n+  if (refunded) return 0;\n+  const dollars = Math.floor(totalCents / 100);\n+  return dollars > 200 ? dollars * 2 : dollars;\n+}"
+    },
+    {
+      "path": "src/orders/service.test.ts",
+      "status": "modified",
+      "patch": "@@ -5,3 +5,8 @@ import { getOrder } from \"./service\";\n test(\"getOrder throws for a missing order\", async () => {\n   await assert.rejects(getOrder(\"missing\"), /not found/);\n });\n+\n+test(\"listRecentOrders returns at most the limit\", async () => {\n+  const { listRecentOrders } = await import(\"./service\");\n+  assert.ok((await listRecentOrders(5)).length <= 5);\n+});"
+    },
+    {
+      "path": "src/orders/service.ts",
+      "status": "modified",
+      "patch": "@@ -5,3 +5,8 @@ export async function getOrder(id: string) {\n   if (!rows[0]) throw new Error(`order ${id} not found`);\n   return rows[0];\n }\n+\n+export async function listRecentOrders(limit = 20) {\n+  const { rows } = await db.query(\"SELECT id, total_cents, status FROM orders ORDER BY created_at DESC LIMIT $1\", [limit]);\n+  return rows;\n+}"
+    },
+    {
+      "path": "src/routes/refunds.ts",
+      "status": "added",
+      "patch": "@@ -0,0 +1,26 @@\n+import { Router } from \"express\";\n+import { config } from \"../config\";\n+import { db } from \"../db\";\n+\n+export const refunds = Router();\n+\n+refunds.post(\"/orders/:id/refund\", async (req, res) => {\n+  const { rows } = await db.query(\"SELECT id, total_cents, created_at FROM orders WHERE id = $1\", [req.params.id]);\n+  const order = rows[0];\n+  console.log(\"refunding order\", order.id);\n+\n+  // TODO handle partial refunds\n+  const daysSincePurchase = (Date.now() - new Date(order.created_at).getTime()) / 86_400_000;\n+  const refundCents = daysSincePurchase > 30 ? Math.round(order.total_cents * 0.5) : order.total_cents;\n+\n+  try {\n+    await fetch(`${config.paymentsBaseUrl}/refunds`, {\n+      method: \"POST\",\n+      headers: { authorization: `Bearer ${config.paymentsApiKey}` },\n+      body: JSON.stringify({ order: order.id, amount: refundCents }),\n+    });\n+  } catch {}\n+\n+  await db.query(\"UPDATE orders SET status = 'refunded', refunded_cents = $2 WHERE id = $1\", [order.id, refundCents]);\n+  res.json({ refunded: refundCents });\n+});"
+    },
+    {
+      "path": "src/server.ts",
+      "status": "modified",
+      "patch": "@@ -1,8 +1,10 @@\n import express from \"express\";\n import { orders } from \"./routes/orders\";\n+import { refunds } from \"./routes/refunds\";\n \n const app = express();\n app.use(express.json());\n app.use(orders);\n+app.use(refunds);\n \n app.listen(3000);"
+    }
+  ],
+  "exceptions": [],
+  "expected": [
+    {
+      "rule_id": "R4",
+      "path": "src/routes/refunds.ts",
+      "line": 22
+    },
+    {
+      "rule_id": "R5",
+      "path": "src/loyalty.ts",
+      "line": null
+    },
+    {
+      "rule_id": "R5",
+      "path": "src/routes/refunds.ts",
+      "line": null
+    },
+    {
+      "rule_id": "R6",
+      "path": "src/routes/refunds.ts",
+      "line": 8
+    },
+    {
+      "rule_id": "R6",
+      "path": "src/routes/refunds.ts",
+      "line": 24
+    }
+  ]
+}

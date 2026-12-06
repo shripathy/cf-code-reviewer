@@ -16,7 +16,7 @@ type Message = { role: "user" | "assistant"; content: string };
 type StoredFinding = Finding & { suppressed_by: number | null };
 type Review = {
   id: number; pr_number: number; title: string | null; head_sha: string | null; status: "running" | "done" | "failed";
-  error: string | null; dropped: number; skipped: string; truncated: number; reused_from: number | null; created_at: number;
+  error: string | null; dropped: number; skipped: string; truncated: number; files: number; rules_run: string; reused_from: number | null; created_at: number;
 };
 
 // One instance per repo; this.name is "owner--repo" (GitHub owners can't contain "--", so the first one is the separator).
@@ -31,7 +31,12 @@ export class RepoAgent extends Agent<Env> {
     this.sql`CREATE TABLE IF NOT EXISTS reviews (
       id INTEGER PRIMARY KEY AUTOINCREMENT, pr_number INTEGER NOT NULL, title TEXT, head_sha TEXT,
       status TEXT NOT NULL, error TEXT, dropped INTEGER NOT NULL DEFAULT 0, skipped TEXT NOT NULL DEFAULT '[]',
-      truncated INTEGER NOT NULL DEFAULT 0, reused_from INTEGER, workflow_id TEXT, created_at INTEGER NOT NULL)`;
+      truncated INTEGER NOT NULL DEFAULT 0, reused_from INTEGER, workflow_id TEXT, created_at INTEGER NOT NULL,
+      files INTEGER NOT NULL DEFAULT 0, rules_run TEXT NOT NULL DEFAULT '[]')`;
+    // Added after the table first existed: databases created before then get the columns here.
+    const cols = this.sql<{ name: string }>`PRAGMA table_info(reviews)`.map((c) => c.name);
+    if (!cols.includes("files")) this.sql`ALTER TABLE reviews ADD COLUMN files INTEGER NOT NULL DEFAULT 0`;
+    if (!cols.includes("rules_run")) this.sql`ALTER TABLE reviews ADD COLUMN rules_run TEXT NOT NULL DEFAULT '[]'`;
     this.sql`CREATE TABLE IF NOT EXISTS findings (
       id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER NOT NULL, rule_id TEXT NOT NULL, path TEXT NOT NULL,
       line INTEGER, quote TEXT NOT NULL, message TEXT NOT NULL, source TEXT NOT NULL, suppressed_by INTEGER)`;
@@ -137,19 +142,26 @@ export class RepoAgent extends Agent<Env> {
       WHERE pr_number = ${prNumber} AND head_sha = ${headSha} AND status = 'done' AND id != ${reviewId} ORDER BY id DESC LIMIT 1`;
     if (!prev) return false;
     const findings = this.sql<StoredFinding>`SELECT rule_id, path, line, quote, message, source, suppressed_by FROM findings WHERE review_id = ${prev.id}`;
-    this.saveReview(reviewId, { findings, dropped: prev.dropped, skipped: JSON.parse(prev.skipped), truncated: !!prev.truncated }, prev.id);
+    this.saveReview(reviewId, {
+      findings, dropped: prev.dropped, skipped: JSON.parse(prev.skipped), truncated: !!prev.truncated, files: prev.files, rulesRun: JSON.parse(prev.rules_run),
+    }, prev.id);
     return true;
   }
 
   // Called by the workflow (RPC) as its last step. Deletes first, so a retried step doesn't duplicate findings.
-  saveReview(reviewId: number, r: { findings: StoredFinding[]; dropped: number; skipped: string[]; truncated: boolean }, reusedFrom: number | null = null) {
+  saveReview(
+    reviewId: number,
+    r: { findings: StoredFinding[]; dropped: number; skipped: string[]; truncated: boolean; files: number; rulesRun: string[] },
+    reusedFrom: number | null = null,
+  ) {
     this.sql`DELETE FROM findings WHERE review_id = ${reviewId}`;
     for (const f of r.findings) {
       this.sql`INSERT INTO findings (review_id, rule_id, path, line, quote, message, source, suppressed_by)
         VALUES (${reviewId}, ${f.rule_id}, ${f.path}, ${f.line}, ${f.quote}, ${f.message}, ${f.source}, ${f.suppressed_by})`;
     }
     this.sql`UPDATE reviews SET status = 'done', dropped = ${r.dropped}, skipped = ${JSON.stringify(r.skipped)},
-      truncated = ${r.truncated ? 1 : 0}, reused_from = ${reusedFrom} WHERE id = ${reviewId}`;
+      truncated = ${r.truncated ? 1 : 0}, reused_from = ${reusedFrom}, files = ${r.files}, rules_run = ${JSON.stringify(r.rulesRun)}
+      WHERE id = ${reviewId}`;
     this.broadcastReview(reviewId);
   }
 
@@ -169,7 +181,7 @@ export class RepoAgent extends Agent<Env> {
     const [review] = this.sql<Review>`SELECT * FROM reviews WHERE id = ${id}`;
     const findings = this.sql<StoredFinding & { id: number }>`SELECT id, rule_id, path, line, quote, message, source, suppressed_by
       FROM findings WHERE review_id = ${id} ORDER BY suppressed_by IS NOT NULL, path, line`;
-    return { ...review, skipped: JSON.parse(review.skipped), findings };
+    return { ...review, skipped: JSON.parse(review.skipped), rules_run: JSON.parse(review.rules_run), findings };
   }
 
   private broadcastReview(id: number) {
@@ -202,7 +214,10 @@ Keep answers short: a few sentences or a short list.`;
       WHERE review_id = ${r.id} ORDER BY path, line LIMIT ${FINDINGS_IN_CHAT}`;
     const lines = findings.map((f) =>
       `- ${f.rule_id} ${f.path}:${f.line ?? "whole file"} (${f.source === "regex" ? "regex" : "model"}): ${f.message}${f.suppressed_by ? ` [suppressed by exception #${f.suppressed_by}]` : ""}`);
-    return `Latest review: PR #${r.pr_number} "${r.title}" at commit ${r.head_sha?.slice(0, 7)}, ${findings.length ? "findings:" : "no findings."}
+    const skipped: string[] = JSON.parse(r.skipped);
+    return `Latest review: PR #${r.pr_number} "${r.title}" at commit ${r.head_sha?.slice(0, 7)}.
+It checked ${r.files} changed file(s) against rules ${JSON.parse(r.rules_run).join(", ") || "(none)"}${skipped.length ? `; not reviewed by the model: ${skipped.join(", ")}` : ""}.
+${findings.length ? "Findings:" : "No findings."}
 ${lines.join("\n")}`;
   }
 
