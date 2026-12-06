@@ -1,4 +1,5 @@
 import { Agent, type Connection, type WSMessage } from "agents";
+import { DEFAULT_RULES, type Rule } from "./review";
 import { textDeltas } from "./sse";
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -7,24 +8,7 @@ const HISTORY_FOR_CLIENT = 50;
 const MAX_CHAT_CHARS = 2000;
 const MAX_REPLY_TOKENS = 800;
 
-type Rule = { id: string; kind: "regex" | "llm"; text: string; pattern: string | null; path_glob: string | null };
 type Message = { role: "user" | "assistant"; content: string };
-
-// Seeded once per repo. Regex patterns are used from step 3 on; the LLM only ever sees the "llm" rules for reviews.
-const DEFAULT_RULES: Rule[] = [
-  { id: "R1", kind: "regex", text: "No console.log in src/", pattern: String.raw`\bconsole\.log\(`, path_glob: "src/**" },
-  {
-    id: "R2",
-    kind: "regex",
-    text: "No hardcoded secrets",
-    pattern: String.raw`AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(api[_-]?key|secret|token)\s*[:=]\s*["'][^"']{12,}["']`,
-    path_glob: null,
-  },
-  { id: "R3", kind: "regex", text: "TODOs must reference a ticket, e.g. TODO(ABC-123)", pattern: String.raw`\bTODO\b(?!\s*\([A-Z]+-\d+\))`, path_glob: null },
-  { id: "R4", kind: "llm", text: "Errors are not swallowed: no empty catch, no catch that only logs and carries on after a failure that matters", pattern: null, path_glob: null },
-  { id: "R5", kind: "llm", text: "New behaviour comes with tests", pattern: null, path_glob: null },
-  { id: "R6", kind: "llm", text: "HTTP handlers stay thin: no DB queries or business logic inline", pattern: null, path_glob: null },
-];
 
 // One instance per repo; this.name is "owner--repo" (GitHub owners can't contain "--", so the first one is the separator).
 export class RepoAgent extends Agent<Env> {

@@ -50,3 +50,22 @@ Outcome: chat with Llama 3.3. The agent's SQLite holds the rules (seeded R1–R6
 and the chat history. Replies stream over the WebSocket. A small SSE parser handles both stream formats
 the docs list for the model, with `node --test` tests. Only complete replies are stored, so a failed one
 isn't fed back to the model. The live model call needed a workers.dev subdomain on the account first.
+
+## 7. Subdomain registered
+
+> cf-60e.workers.dev - This is the subdomain!
+
+Outcome: live check against Workers AI passed with no code changes. Llama 3.3 streamed its reply
+(first piece after ~0.8s, ~1.6s total), answered from the rules in its prompt, and used the chat history
+for a follow-up question.
+
+## 8. Step 3
+
+> Yes, step 3
+
+Outcome: `src/review.ts` holds the deterministic half of a review. It maps diff lines to new-file line
+numbers (only added lines can be cited), has a small glob matcher, and runs the regex rules R1–R3.
+Tests were written first and include traps: removed or untouched `console.log`, `TODO(ABC-123)`, the
+ordinary word "todo", short or env-based tokens. R2 uses an inline `(?i:...)` group so only the keyword is
+case-insensitive. I checked that inside workerd, not just Node. The rule list moved here so the agent
+and the tests share one copy.
