@@ -4,7 +4,7 @@ An agent that reviews GitHub pull requests against a team's coding rules and rem
 approves. There is one agent per repo, a Durable Object built on the Cloudflare Agents SDK, with Llama 3.3 on
 Workers AI for the rules that need judgement.
 
-Live: `https://cf-ai-pr-reviewer.<subdomain>.workers.dev` (see [Deploy](#deploy)).
+Live: https://cf-ai-pr-reviewer.cf-60e.workers.dev
 
 ## Try it
 
@@ -16,7 +16,19 @@ Live: `https://cf-ai-pr-reviewer.<subdomain>.workers.dev` (see [Deploy](#deploy)
    away, and so is every later finding for that rule and path.
 5. Ask the chat things like "why did R6 fire?" or "what exceptions do we have?".
 
-Real PRs work for the repos on the allowlist: `honojs/hono`, `backstage/backstage` and `cloudflare/workers-sdk`.
+### Why is my repo refused?
+
+The public deployment only serves repos on an allowlist (`ALLOWED_REPOS` in `wrangler.jsonc`):
+
+- `demo/refunds` (the built-in demo)
+- `honojs/hono`
+- `backstage/backstage`
+- `cloudflare/workers-sdk`
+
+Any other repo gets "This deployment only serves its allowed repos." Each repo gets its own agent with its own
+storage, and every review costs Workers AI neurons. The allowlist caps both. It also stops a configured
+`GITHUB_TOKEN` from being used to read other repos. To review your own repo, run it locally or deploy your own
+copy with your repo added to `ALLOWED_REPOS` (see [Limits](#limits)).
 
 ## Run locally
 

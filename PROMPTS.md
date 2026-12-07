@@ -191,3 +191,13 @@ it's a brake, not an exact quota; the daily caps are the exact one.
 Outcome: `README.md` covers how to try it (the built-in demo PR), run it, the design decisions, eval results for
 all three sets with their caveats, the limits with a cost estimate, deploying (with a read-only `GITHUB_TOKEN`
 the owner adds themselves), and what's not done.
+
+## 15. Deploy
+
+> step 7 looks good you can deploy. also mention the allowlist in the README so reviewers know why their repo is refused.
+
+Outcome: the README now has a "Why is my repo refused?" section listing the allowed repos, the reason for the
+allowlist (storage, AI cost, token scope) and how to run your own copy. Deployed to
+https://cf-ai-pr-reviewer.cf-60e.workers.dev. Smoke test on the live URL: the page and `/api/repos` load, a repo
+off the list gets 403, `/eval` is 404, and the demo PR review finishes in about 10 s with 3 regex and 4 LLM
+findings, the same results as locally. No `GITHUB_TOKEN` is set; the owner adds a read-only one themselves.
